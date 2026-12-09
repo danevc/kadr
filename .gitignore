@@ -1,0 +1,15 @@
+# .NET build and publish output
+[Bb]in/
+[Oo]bj/
+artifacts/
+publish/
+
+# Local editor files
+.vs/
+.idea/
+*.user
+*.suo
+
+# Local planning and diagnostics
+/PLAN.md
+*.log

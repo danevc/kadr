@@ -1,0 +1,18 @@
+<Window x:Class="Kadr.ConfirmDeleteWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Удаление таймкода" Width="380" SizeToContent="Height"
+        WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Background="#1B1824" Foreground="{StaticResource Ink}" FontFamily="{StaticResource BodyTypeface}">
+  <Border Padding="23" BorderBrush="{StaticResource Line}" BorderThickness="1">
+    <StackPanel FocusManager.FocusedElement="{Binding ElementName=CancelDelete}">
+      <TextBlock Text="Удалить таймкод?" FontFamily="{StaticResource DisplayTypeface}" FontWeight="SemiBold" FontSize="20"/>
+      <TextBlock x:Name="Details" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="53"
+                 Foreground="{StaticResource Muted}" FontSize="13" Margin="0,9,0,20"/>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button x:Name="CancelDelete" Content="Отмена" IsCancel="True" Margin="0,0,8,0"/>
+        <Button Content="Удалить" Click="Confirm" Background="#652B41" Foreground="#F6DCE5" FontWeight="SemiBold"/>
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</Window>

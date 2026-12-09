@@ -1,0 +1,1200 @@
+using System.ComponentModel;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using Windows.Media;
+
+namespace Kadr;
+
+public partial class MainWindow : Window
+{
+    private static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(192, 165, 255));
+    private static readonly Brush Unplayed = new SolidColorBrush(Color.FromRgb(92, 83, 106));
+    private static readonly Geometry PlayShape = Geometry.Parse("M 4,2 L 16,9 L 4,16 Z");
+    private static readonly Geometry PauseShape = Geometry.Parse("M 4,2 H 7 V 16 H 4 Z M 11,2 H 14 V 16 H 11 Z");
+    private static readonly Geometry DeleteShape = Geometry.Parse("M 2,4 H 14 M 6,4 V 2 H 10 V 4 M 4,4 L 4.7,14 H 11.3 L 12,4 M 7,7 V 11 M 9,7 V 11");
+    private static readonly Brush DeleteInk = new SolidColorBrush(Color.FromRgb(245, 176, 189));
+    private static readonly TimeSpan Transition = TimeSpan.FromMilliseconds(220);
+    private static readonly TimeSpan ControlsFade = TimeSpan.FromMilliseconds(145);
+    private static readonly TimeSpan ControlsIdle = TimeSpan.FromMilliseconds(720);
+    private static readonly TimeSpan MinimumChapterSpacing = TimeSpan.FromMilliseconds(1);
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(80) };
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly List<Chapter> chapters = [];
+    private readonly Dictionary<int, BitmapImage> previews = [];
+    private readonly List<TimelineSegment> segments = [];
+    private TimelineSegment? hoveredSegment;
+    private double sidebarWidth = 319, sidebarDragOffset;
+    private CancellationTokenSource? previewWork, frameWork;
+    private Task<List<TimeSpan>>? frameIndex;
+    private MediaInfo? info;
+    private SystemMediaTransportControls? transport;
+    private Chapter? selected, active;
+    private string? path;
+    private TimeSpan duration, pendingPosition, pausedPosition;
+    private TimeSpan? scrubPosition;
+    private Point? chapterDragOrigin;
+    private TimeSpan? chapterDragTime;
+    private string? chapterTimeBeforeDrag;
+    private bool resumeAfterScrub;
+    private DateTime lastMotion;
+    private bool ready, playing, editing, sidebarOpen, dirty, saving, loadingFields, resumePlaying, ignoreClose;
+    private WindowState previousWindowState;
+    private bool fullscreen, interactiveResize, resizingFromTop;
+    private Chapter? deleted;
+    private int previewKey = -1;
+
+    public MainWindow(string? initialPath = null)
+    {
+        InitializeComponent();
+        SourceInitialized += (_, _) => ((HwndSource)PresentationSource.FromVisual(this)).AddHook(HandleWindowMessage);
+        timer.Tick += (_, _) => Tick();
+        timer.Start();
+        if (initialPath is not null) Loaded += (_, _) => Open(initialPath);
+        Closed += (_, _) =>
+        {
+            timer.Stop();
+            lifetime.Cancel();
+            if (transport is not null)
+            {
+                transport.ButtonPressed -= TransportButtonPressed;
+                transport.PlaybackStatus = MediaPlaybackStatus.Closed;
+                transport.IsEnabled = false;
+            }
+            if (path is not null && ready) MediaFiles.Remember(path, Position);
+            Video.Close();
+        };
+    }
+
+    private void OpenFile(object sender, RoutedEventArgs e)
+    {
+        var picker = new OpenFileDialog
+        {
+            Filter = "Видео (*.mp4;*.mov;*.wmv)|*.mp4;*.mov;*.wmv|Все файлы|*.*", Multiselect = true
+        };
+        if (picker.ShowDialog(this) == true) OpenFiles(picker.FileNames);
+    }
+
+    private void DropFiles(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] files) OpenFiles(files);
+    }
+
+    private void OpenFiles(IEnumerable<string> files)
+    {
+        foreach (var file in files.Where(File.Exists))
+        {
+            if (path is null) Open(file);
+            else new MainWindow(file).Show();
+        }
+    }
+
+    private async void Open(string file)
+    {
+        path = System.IO.Path.GetFullPath(file);
+        Title = $"{System.IO.Path.GetFileName(path)} — Кадр";
+        pendingPosition = MediaFiles.Resume(path);
+        resumePlaying = true;
+        Video.Source = new Uri(path);
+        Video.Volume = Volume.Value;
+        Video.Play();
+        try
+        {
+            info = await MediaFiles.Read(path, lifetime.Token);
+            chapters.AddRange(info.Chapters);
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception e) { SetStatus("Таймкоды недоступны. " + ErrorText(e)); }
+        if (ready && chapters.Count > 0) SetSidebar(true);
+        RefreshRows();
+        DrawTimeline();
+        UpdateEditorAvailability();
+    }
+
+    private void MediaOpened(object sender, RoutedEventArgs e)
+    {
+        if (!Video.NaturalDuration.HasTimeSpan || Video.NaturalDuration.TimeSpan <= TimeSpan.Zero) return;
+        duration = Video.NaturalDuration.TimeSpan;
+        TotalTime.Text = Stamp(duration);
+        ready = true;
+        RegisterMediaControls();
+        UpdateAmbient();
+        var restore = pendingPosition < duration ? pendingPosition : TimeSpan.Zero;
+        Seek(restore);
+        SetPlaying(resumePlaying);
+        if (Welcome.Visibility == Visibility.Visible)
+        {
+            Fade(Welcome, 0, () => Welcome.Visibility = Visibility.Collapsed);
+            if (chapters.Count > 0) SetSidebar(true);
+        }
+        ShowControls();
+        DrawTimeline();
+        UpdateEditorAvailability();
+    }
+
+    private void MediaFailed(object sender, ExceptionRoutedEventArgs e) =>
+        MessageBox.Show(this, "Windows не смог открыть видео.\n" + e.ErrorException.Message, "Кадр",
+            MessageBoxButton.OK, MessageBoxImage.Warning);
+
+    private void MediaEnded(object sender, RoutedEventArgs e)
+    {
+        SetPlaying(false);
+        pausedPosition = duration;
+        ShowControls();
+    }
+
+    private TimeSpan Position => playing ? Video.Position : pausedPosition;
+
+    private void Seek(TimeSpan at)
+    {
+        if (!ready) return;
+        var bounded = at < TimeSpan.Zero ? TimeSpan.Zero : at > duration ? duration : at;
+        frameWork?.Cancel();
+        pausedPosition = bounded;
+        Video.Position = bounded;
+        Tick();
+    }
+
+    private void SetPlaying(bool play)
+    {
+        if (!ready || saving) return;
+        if (play)
+        {
+            frameWork?.Cancel();
+            Video.Position = Position >= duration ? TimeSpan.Zero : Position;
+            Video.Play();
+        }
+        else
+        {
+            pausedPosition = Position;
+            Video.Pause();
+        }
+        playing = play;
+        if (transport is not null)
+            transport.PlaybackStatus = play ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Paused;
+        PlayGlyph.Data = play ? PauseShape : PlayShape;
+        System.Windows.Automation.AutomationProperties.SetName(PlayButton, play ? "Пауза" : "Воспроизведение");
+        ShowControls();
+    }
+
+    private void TogglePlay()
+    {
+        if (ready) SetPlaying(!playing);
+    }
+
+    private void RegisterMediaControls()
+    {
+        if (transport is not null || path is null) return;
+        try
+        {
+            var controls = SystemMediaTransportControlsInterop.GetForWindow(new WindowInteropHelper(this).Handle);
+            controls.IsPlayEnabled = true;
+            controls.IsPauseEnabled = true;
+            controls.DisplayUpdater.Type = MediaPlaybackType.Video;
+            controls.DisplayUpdater.VideoProperties.Title = System.IO.Path.GetFileNameWithoutExtension(path);
+            controls.DisplayUpdater.Update();
+            controls.IsEnabled = true;
+            controls.ButtonPressed += TransportButtonPressed;
+            transport = controls;
+        }
+        catch (COMException e)
+        {
+            System.Diagnostics.Debug.WriteLine(e);
+        }
+    }
+
+    private void TransportButtonPressed(SystemMediaTransportControls sender, SystemMediaTransportControlsButtonPressedEventArgs e)
+    {
+        var button = e.Button;
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (!ready || saving || lifetime.IsCancellationRequested) return;
+            if (button == SystemMediaTransportControlsButton.Play && !playing) SetPlaying(true);
+            if (button == SystemMediaTransportControlsButton.Pause && playing) SetPlaying(false);
+        });
+    }
+
+    private void PlayClicked(object sender, RoutedEventArgs e) => TogglePlay();
+    private void VideoClicked(object sender, MouseButtonEventArgs e) => TogglePlay();
+    private void VolumeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (Video is not null) Video.Volume = e.NewValue;
+    }
+
+    private void VolumePressed(object sender, MouseButtonEventArgs e)
+    {
+        Volume.Focus();
+        if (!Volume.CaptureMouse()) return;
+        UpdateVolume(e.GetPosition(Volume).X);
+        e.Handled = true;
+    }
+
+    private void VolumeMoved(object sender, MouseEventArgs e)
+    {
+        if (Volume.IsMouseCaptured) UpdateVolume(e.GetPosition(Volume).X);
+    }
+
+    private void VolumeReleased(object sender, MouseButtonEventArgs e)
+    {
+        if (!Volume.IsMouseCaptured) return;
+        UpdateVolume(e.GetPosition(Volume).X);
+        Volume.ReleaseMouseCapture();
+        e.Handled = true;
+    }
+
+    private void UpdateVolume(double x)
+    {
+        var track = Volume.Template.FindName("PART_Track", Volume) as Track;
+        var halfKnob = (track?.Thumb?.ActualWidth ?? 0) / 2;
+        var fraction = Math.Clamp((x - halfKnob) / Math.Max(1, Volume.ActualWidth - 2 * halfKnob), 0, 1);
+        Volume.Value = Volume.Minimum + (Volume.Maximum - Volume.Minimum) * fraction;
+    }
+    private void SpeedClicked(object sender, RoutedEventArgs e)
+    {
+        SpeedOptions.Children.Clear();
+        foreach (var speed in new[] { .25, .5, .75, 1, 1.25, 1.5, 2 })
+        {
+            var label = $"{speed:0.##}×";
+            var item = new Button
+            {
+                Content = label,
+                Background = Video.SpeedRatio == speed ? new SolidColorBrush(Color.FromRgb(68, 51, 91)) : Brushes.Transparent,
+                Foreground = Video.SpeedRatio == speed ? Accent : (Brush)FindResource("Ink"),
+                Padding = new Thickness(12, 6, 12, 6)
+            };
+            item.Click += (_, _) =>
+            {
+                Video.SpeedRatio = speed;
+                SpeedButton.Content = label;
+                SpeedMenu.IsOpen = false;
+            };
+            SpeedOptions.Children.Add(item);
+        }
+        SpeedMenu.IsOpen = true;
+    }
+
+    private void SpeedClosed(object? sender, EventArgs e)
+    {
+        if (Stage.IsMouseOver) ShowControls();
+        else if (playing && !editing) HideControls();
+    }
+
+    private void Tick()
+    {
+        if (!ready) return;
+        var position = scrubPosition ?? Position;
+        ElapsedTime.Text = Stamp(position);
+        UpdateTimelineProgress(position);
+        var current = chapters.LastOrDefault(c => c.Start <= position);
+        if (current != active)
+        {
+            active = current;
+            if (!editing) RefreshRows();
+        }
+        if (playing && !editing && !SpeedMenu.IsOpen && !Controls.IsMouseOver && !Volume.IsMouseCaptured &&
+            DateTime.UtcNow - lastMotion >= ControlsIdle) HideControls();
+    }
+
+    private static string Stamp(TimeSpan t, bool milliseconds = false) =>
+        $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00}" + (milliseconds ? $".{t.Milliseconds:000}" : "");
+
+    private void ShowControls()
+    {
+        lastMotion = DateTime.UtcNow;
+        Stage.ForceCursor = false;
+        Stage.Cursor = null;
+        if (!ready || (Controls.Visibility == Visibility.Visible && Controls.IsHitTestVisible)) return;
+        if (Controls.Visibility != Visibility.Visible) Controls.Opacity = 0;
+        Controls.Visibility = Visibility.Visible;
+        Controls.IsHitTestVisible = true;
+        Fade(Controls, 1);
+    }
+
+    private void HideControls()
+    {
+        if (Stage.IsMouseOver && Stage.Cursor != Cursors.None)
+        {
+            Stage.Cursor = Cursors.None;
+            Stage.ForceCursor = true;
+        }
+        if (!Controls.IsHitTestVisible) return;
+        Controls.IsHitTestVisible = false;
+        Fade(Controls, 0, () => { if (!Controls.IsHitTestVisible) Controls.Visibility = Visibility.Collapsed; }, ControlsFade);
+        HidePreview();
+    }
+
+    private static void Fade(UIElement element, double to, Action? complete = null, TimeSpan? duration = null)
+    {
+        if (!SystemParameters.ClientAreaAnimation)
+        {
+            element.BeginAnimation(OpacityProperty, null);
+            element.Opacity = to;
+            complete?.Invoke();
+            return;
+        }
+        var animation = new DoubleAnimation(to, duration ?? Transition) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } };
+        animation.Completed += (_, _) => complete?.Invoke();
+        element.BeginAnimation(OpacityProperty, animation);
+    }
+
+    private void StageMoved(object sender, MouseEventArgs e) => ShowControls();
+    private void StageResized(object sender, SizeChangedEventArgs e) => UpdateAmbient();
+
+    private void UpdateAmbient()
+    {
+        var stageWidth = Stage.ActualWidth;
+        var stageHeight = Stage.ActualHeight;
+        if (!ready || Video.NaturalVideoWidth <= 0 || Video.NaturalVideoHeight <= 0 || stageWidth <= 0 || stageHeight <= 0)
+        {
+            Ambient.Visibility = AmbientShade.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var ratio = (double)Video.NaturalVideoWidth / Video.NaturalVideoHeight;
+        var frameWidth = Math.Min(stageWidth, stageHeight * ratio);
+        var frameHeight = Math.Min(stageHeight, stageWidth / ratio);
+        FrameSurface.Width = frameWidth;
+        FrameSurface.Height = frameHeight;
+        var horizontalGap = (stageWidth - frameWidth) / 2;
+        var verticalGap = (stageHeight - frameHeight) / 2;
+        var letterboxed = verticalGap > 1;
+        Ambient.Visibility = letterboxed || horizontalGap > 1 ? Visibility.Visible : Visibility.Collapsed;
+        AmbientShade.Visibility = letterboxed ? Visibility.Visible : Visibility.Collapsed;
+
+        // Extend each field under the picture and beyond the window so the blur keeps its strength at the seam.
+        const double bleed = 96;
+        const double sample = .16;
+        if (letterboxed)
+        {
+            var overlap = Math.Min(bleed, frameHeight / 2);
+            LeadingBrush.Viewbox = new Rect(0, 0, 1, sample);
+            TrailingBrush.Viewbox = new Rect(0, 1 - sample, 1, sample);
+            PlaceAmbient(AmbientLeading, 0, -bleed, frameWidth, verticalGap + bleed + overlap);
+            PlaceAmbient(AmbientTrailing, 0, verticalGap + frameHeight - overlap, frameWidth, verticalGap + bleed + overlap);
+            AmbientTopEdge.Offset = verticalGap / stageHeight;
+            AmbientBottomEdge.Offset = 1 - AmbientTopEdge.Offset;
+        }
+        else if (horizontalGap > 1)
+        {
+            var overlap = Math.Min(bleed, frameWidth / 2);
+            LeadingBrush.Viewbox = new Rect(0, 0, sample, 1);
+            TrailingBrush.Viewbox = new Rect(1 - sample, 0, sample, 1);
+            PlaceAmbient(AmbientLeading, -bleed, 0, horizontalGap + bleed + overlap, frameHeight);
+            PlaceAmbient(AmbientTrailing, horizontalGap + frameWidth - overlap, 0, horizontalGap + bleed + overlap, frameHeight);
+        }
+    }
+
+    private static void PlaceAmbient(Rectangle field, double x, double y, double width, double height)
+    {
+        Canvas.SetLeft(field, x);
+        Canvas.SetTop(field, y);
+        field.Width = width;
+        field.Height = height;
+    }
+
+    private void StageLeft(object sender, MouseEventArgs e)
+    {
+        if (Volume.IsMouseCaptured || Timeline.IsMouseCaptured) return;
+        HidePreview();
+        if (playing && !editing && !SpeedMenu.IsOpen) HideControls();
+    }
+    private void TimelineResized(object sender, SizeChangedEventArgs e) => DrawTimeline();
+
+    private void DrawTimeline()
+    {
+        if (!ready) return;
+        Timeline.Children.Clear();
+        segments.Clear();
+        hoveredSegment = null;
+        var width = Timeline.ActualWidth;
+        if (width <= 0) return;
+        var cuts = chapters.Select(c => c.Start).Where(at => at > TimeSpan.Zero && at < duration)
+            .Append(TimeSpan.Zero).Append(duration).Distinct().Order().ToArray();
+        for (int i = 0; i + 1 < cuts.Length; i++)
+        {
+            var start = width * (cuts[i] / duration);
+            var end = width * (cuts[i + 1] / duration);
+            var span = end - start;
+            var inset = Math.Min(2, span / 4);
+            var x = start + (i == 0 ? 0 : inset);
+            var length = end - x - (i + 2 == cuts.Length ? 0 : inset);
+            var segment = new TimelineSegment(cuts[i + 1], x, length);
+            segments.Add(segment);
+            Timeline.Children.Add(segment.Element);
+        }
+        UpdateTimelineProgress(scrubPosition ?? Position);
+        if (Timeline.IsMouseOver) HoverSegment(HoverTime(Mouse.GetPosition(Timeline).X));
+    }
+
+    private void UpdateTimelineProgress(TimeSpan at)
+    {
+        var cursor = Timeline.ActualWidth * Math.Clamp(at / duration, 0, 1);
+        foreach (var segment in segments) segment.DrawProgress(cursor);
+    }
+
+    private void HoverSegment(TimeSpan? at)
+    {
+        var next = at is null ? null : segments.FirstOrDefault(segment => at < segment.End) ?? segments.LastOrDefault();
+        if (hoveredSegment == next) return;
+        hoveredSegment?.Highlight(false);
+        hoveredSegment = next;
+        hoveredSegment?.Highlight(true);
+    }
+
+    private sealed class TimelineSegment
+    {
+        private const double Thickness = 6;
+        private readonly ScaleTransform scale = new(1, 1);
+        private readonly RectangleGeometry progress = new();
+        private readonly double x, width;
+
+        public TimelineSegment(TimeSpan end, double x, double width)
+        {
+            End = end;
+            this.x = x;
+            this.width = width;
+            Element = new Grid
+            {
+                Width = width, Height = Thickness, IsHitTestVisible = false,
+                RenderTransform = scale, RenderTransformOrigin = new Point(.5, .5)
+            };
+            Element.Children.Add(new Rectangle { Fill = Unplayed, RadiusX = 2, RadiusY = 2 });
+            Element.Children.Add(new Rectangle { Fill = Accent, RadiusX = 2, RadiusY = 2, Clip = progress });
+            Canvas.SetLeft(Element, x);
+            Canvas.SetTop(Element, 8);
+        }
+
+        public Grid Element { get; }
+        public TimeSpan End { get; }
+
+        public void DrawProgress(double cursor)
+        {
+            var visible = Math.Clamp(cursor - x, 0, width);
+            if (progress.Rect.Width != visible || progress.Rect.Height != Thickness)
+                progress.Rect = new Rect(0, 0, visible, Thickness);
+        }
+
+        public void Highlight(bool active)
+        {
+            var height = active ? 1.65 : 1;
+            if (!SystemParameters.ClientAreaAnimation) { scale.ScaleY = height; return; }
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(height, ControlsFade));
+        }
+    }
+
+    private TimeSpan HoverTime(double x) =>
+        duration * Math.Clamp(x / Math.Max(1, Timeline.ActualWidth), 0, 1);
+
+    private void TimelinePressed(object sender, MouseButtonEventArgs e)
+    {
+        if (!ready || saving || !Timeline.CaptureMouse()) return;
+        resumeAfterScrub = playing;
+        if (playing) SetPlaying(false);
+        scrubPosition = HoverTime(e.GetPosition(Timeline).X);
+        Tick();
+        e.Handled = true;
+    }
+
+    private void TimelineReleased(object sender, MouseButtonEventArgs e)
+    {
+        if (scrubPosition is null) return;
+        scrubPosition = HoverTime(e.GetPosition(Timeline).X);
+        Timeline.ReleaseMouseCapture();
+        FinishScrub();
+        e.Handled = true;
+    }
+
+    private void TimelineCaptureLost(object sender, MouseEventArgs e) => FinishScrub();
+
+    private void FinishScrub()
+    {
+        if (scrubPosition is not { } target) return;
+        scrubPosition = null;
+        Seek(target);
+        if (resumeAfterScrub && target < duration) SetPlaying(true);
+        if (!Timeline.IsMouseOver) HidePreview();
+    }
+
+    private async void TimelineMoved(object sender, MouseEventArgs e)
+    {
+        if (!ready || path is null || saving) return;
+        var time = HoverTime(e.GetPosition(Timeline).X);
+        if (scrubPosition is not null)
+        {
+            scrubPosition = time;
+            Tick();
+        }
+        HoverSegment(time);
+        var chapter = chapters.LastOrDefault(c => c.Start <= time);
+        PreviewLabel.Text = chapter is null ? Stamp(time) : $"{Stamp(time)}  ·  {chapter.Name}";
+        Canvas.SetLeft(PreviewCard, Math.Clamp(e.GetPosition(Stage).X - 92, 0, Math.Max(0, Stage.ActualWidth - 184)));
+        Canvas.SetTop(PreviewCard, Math.Max(0, Timeline.TranslatePoint(new Point(), Stage).Y - 146));
+        if (PreviewLayer.Visibility != Visibility.Visible)
+        {
+            PreviewLayer.Opacity = 0;
+            PreviewLayer.Visibility = Visibility.Visible;
+            Fade(PreviewLayer, 1);
+        }
+        var key = Math.Max(0, (int)Math.Min(time.TotalSeconds * 2, Math.Ceiling(duration.TotalSeconds * 2) - 1));
+        if (key == previewKey) return;
+        previewKey = key;
+        previewWork?.Cancel();
+        if (previews.TryGetValue(key, out var cached))
+        {
+            PreviewImage.Source = cached;
+            return;
+        }
+        PreviewImage.Source = null;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        previewWork = request;
+        try
+        {
+            await Task.Delay(105, request.Token);
+            var image = await MediaFiles.Frame(path, TimeSpan.FromSeconds(key * .5), 260, request.Token);
+            if (request.IsCancellationRequested) return;
+            if (previews.Count >= 30) previews.Remove(previews.Keys.First());
+            previews[key] = image;
+            PreviewImage.Source = image;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception) { }
+        finally { if (previewWork == request) previewWork = null; }
+    }
+
+    private void TimelineLeft(object sender, MouseEventArgs e)
+    {
+        if (!Timeline.IsMouseCaptured) HidePreview();
+    }
+    private void HidePreview()
+    {
+        HoverSegment(null);
+        previewWork?.Cancel();
+        previewKey = -1;
+        PreviewLayer.Visibility = Visibility.Collapsed;
+    }
+
+    private void TogglePanel(object sender, RoutedEventArgs e) => SetSidebar(!sidebarOpen);
+    private void SetSidebar(bool open)
+    {
+        if (sidebarOpen == open) return;
+        sidebarOpen = open;
+        PanelButton.Foreground = open ? Accent : (Brush)FindResource("Ink");
+        var from = Sidebar.Visibility == Visibility.Visible ? Sidebar.Width : 0;
+        var to = open ? FitSidebar(sidebarWidth) : 0;
+        Sidebar.Visibility = Visibility.Visible;
+        Sidebar.BeginAnimation(WidthProperty, null);
+        Sidebar.Width = to;
+        var animation = new DoubleAnimation(from, to, SystemParameters.ClientAreaAnimation ? Transition : TimeSpan.Zero)
+        {
+            FillBehavior = FillBehavior.Stop,
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        animation.Completed += (_, _) => { if (!sidebarOpen) Sidebar.Visibility = Visibility.Collapsed; };
+        Sidebar.BeginAnimation(WidthProperty, animation);
+    }
+
+    private double FitSidebar(double width) => Math.Clamp(width, 245, Math.Clamp(Workspace.ActualWidth - 485, 245, 640));
+
+    private void WorkspaceResized(object sender, SizeChangedEventArgs e)
+    {
+        if (!sidebarOpen || !e.WidthChanged) return;
+        Sidebar.BeginAnimation(WidthProperty, null);
+        Sidebar.Width = FitSidebar(sidebarWidth);
+    }
+
+    private void SidebarDragStarted(object sender, DragStartedEventArgs e) =>
+        sidebarDragOffset = Sidebar.Width - (Workspace.ActualWidth - Mouse.GetPosition(Workspace).X);
+
+    private void SidebarDragged(object sender, DragDeltaEventArgs e)
+    {
+        if (!sidebarOpen) return;
+        Sidebar.BeginAnimation(WidthProperty, null);
+        sidebarWidth = FitSidebar(Workspace.ActualWidth - Mouse.GetPosition(Workspace).X + sidebarDragOffset);
+        Sidebar.Width = sidebarWidth;
+    }
+
+    private void UpdateEditorAvailability()
+    {
+        EditButton.IsEnabled = ready && info is not null && IsMp4;
+        EditButton.ToolTip = !IsMp4 ? "Запись таймкодов доступна для MP4" : null;
+        ToolTipService.SetShowOnDisabled(EditButton, true);
+    }
+
+    private bool IsMp4 => string.Equals(System.IO.Path.GetExtension(path), ".mp4", StringComparison.OrdinalIgnoreCase);
+
+    private void EnterEditor(object sender, RoutedEventArgs e)
+    {
+        if (!EditButton.IsEnabled) return;
+        editing = true;
+        SetPlaying(false);
+        SetSidebar(true);
+        SetStatus(null);
+        UpdateEditor();
+        EditorTools.Opacity = 0;
+        Fade(EditorTools, 1);
+    }
+
+    private void UpdateEditor()
+    {
+        PanelTitle.Text = editing ? "Редактор таймкодов" : "Таймкоды";
+        EditButton.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
+        EditorTools.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        SaveButton.IsEnabled = dirty && !saving;
+        EditorTools.IsEnabled = !saving;
+        RefreshRows();
+        LoadSelection();
+    }
+
+    private void RefreshRows()
+    {
+        ChapterRows.Children.Clear();
+        if (chapters.Count == 0)
+        {
+            ChapterRows.Children.Add(new TextBlock
+            {
+                Text = "В этом видео пока нет таймкодов", Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(8, 12, 0, 0)
+            });
+        }
+        foreach (var item in chapters)
+        {
+            var highlight = item == (editing ? selected : active);
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.Children.Add(new TextBlock
+            {
+                Text = Stamp(item.Start, editing), Style = (Style)FindResource("Timestamp"), Margin = new Thickness(0, 0, 9, 0),
+                Foreground = highlight ? (Brush)FindResource("TimePrimary") : (Brush)FindResource("TimeSecondary")
+            });
+            var label = new TextBlock
+            {
+                Text = string.IsNullOrWhiteSpace(item.Name) ? "Без названия" : item.Name,
+                TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(label, 1);
+            row.Children.Add(label);
+            var button = new Button
+            {
+                Content = row, ToolTip = label.Text, Padding = new Thickness(9, 10, 7, 10),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Background = highlight
+                    ? new SolidColorBrush(Color.FromRgb(52, 40, 72)) : Brushes.Transparent
+            };
+            button.Click += (_, _) =>
+            {
+                if (saving) return;
+                if (editing)
+                {
+                    selected = item;
+                    SetPlaying(false);
+                    RefreshRows();
+                    LoadSelection();
+                }
+                Seek(item.Start);
+            };
+            var actions = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+            if (editing)
+            {
+                var remove = new Button
+                {
+                    Style = (Style)FindResource("IconButton"), Tag = FindResource("CloseHover"),
+                    Width = 32, Height = 32, Margin = new Thickness(4, 0, 0, 0), IsEnabled = !saving,
+                    ToolTip = "Удалить таймкод",
+                    Content = new System.Windows.Shapes.Path
+                    {
+                        Data = DeleteShape, Stroke = DeleteInk, StrokeThickness = 1.2, Width = 16, Height = 16,
+                        StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
+                    }
+                };
+                System.Windows.Automation.AutomationProperties.SetName(remove, $"Удалить таймкод {label.Text}");
+                DockPanel.SetDock(remove, Dock.Right);
+                remove.Click += (_, _) => DeleteChapter(item);
+                actions.Children.Add(remove);
+            }
+            actions.Children.Add(button);
+            ChapterRows.Children.Add(actions);
+        }
+    }
+
+    private void LoadSelection()
+    {
+        loadingFields = true;
+        SelectionEditor.Visibility = selected is null ? Visibility.Collapsed : Visibility.Visible;
+        ChapterName.Text = selected?.Name ?? "";
+        ChapterTime.Text = selected is null ? "" : Stamp(selected.Start, true);
+        loadingFields = false;
+    }
+
+    private void AddChapter(object sender, RoutedEventArgs e)
+    {
+        if (!editing || !ready || saving) return;
+        SetPlaying(false);
+        var current = Position;
+        if (FindNewChapterTime(current) is not { } at)
+        {
+            SetStatus(current >= duration
+                ? "Перемотайте немного назад, чтобы добавить таймкод."
+                : "До конца видео нет свободного места для нового таймкода.");
+            return;
+        }
+        selected = new Chapter(at, $"Таймкод {chapters.Count + 1}");
+        chapters.Add(selected);
+        Changed();
+        LoadSelection();
+        if (at != current) Seek(at);
+    }
+
+    private TimeSpan? FindNewChapterTime(TimeSpan current)
+    {
+        if (current < TimeSpan.Zero || current >= duration) return null;
+        if (IsChapterTimeAvailable(current)) return current;
+
+        var step = TimeSpan.FromSeconds(5);
+        for (var candidate = current + step; candidate < duration; candidate += step)
+            if (IsChapterTimeAvailable(candidate)) return candidate;
+
+        // A shorter gap is useful near the end, where a five-second step would leave the video.
+        var interval = duration - current;
+        var shorter = current + TimeSpan.FromTicks(Math.Min(TimeSpan.TicksPerSecond, interval.Ticks / 2));
+        if (IsChapterTimeAvailable(shorter)) return shorter;
+
+        var next = current + MinimumChapterSpacing;
+        foreach (var chapter in chapters)
+            if ((chapter.Start - next).Duration() < MinimumChapterSpacing)
+                next = chapter.Start + MinimumChapterSpacing;
+        return IsChapterTimeAvailable(next) ? next : null;
+    }
+
+    private bool ValidateTime(TimeSpan at, Chapter? except)
+    {
+        if (IsChapterTimeAvailable(at, except)) return true;
+        SetStatus("Выберите время внутри видео, где ещё нет таймкода.");
+        return false;
+    }
+
+    private bool IsChapterTimeAvailable(TimeSpan at, Chapter? except = null) =>
+        at >= TimeSpan.Zero && at < duration &&
+        chapters.All(c => c == except || (c.Start - at).Duration() >= MinimumChapterSpacing);
+
+    private void Changed()
+    {
+        dirty = true;
+        chapters.Sort((a, b) => a.Start.CompareTo(b.Start));
+        SaveButton.IsEnabled = true;
+        RefreshRows();
+        DrawTimeline();
+        SetStatus(null);
+    }
+
+    private void Replace(Chapter replacement)
+    {
+        if (selected is null || !editing || saving) return;
+        var index = chapters.IndexOf(selected);
+        if (index < 0 || selected == replacement) return;
+        chapters[index] = replacement;
+        selected = replacement;
+        Changed();
+    }
+
+    private void NameChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!loadingFields && selected is not null) Replace(selected with { Name = ChapterName.Text });
+    }
+
+    private void ApplyTime(object sender, RoutedEventArgs e)
+    {
+        if (TimeSpan.TryParseExact(ChapterTime.Text.Trim(), [@"h\:mm\:ss\.fff", @"hh\:mm\:ss\.fff", @"hh\:mm\:ss"],
+            CultureInfo.InvariantCulture, out var at))
+            SetChapterTime(at);
+        else SetStatus("Введите время в формате 00:01:23.450.");
+    }
+
+    private void TimeKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        ApplyTime(sender, e);
+        e.Handled = true;
+    }
+
+    private void SetChapterTime(TimeSpan at)
+    {
+        if (selected is null || !ValidateTime(at, selected)) return;
+        SetPlaying(false);
+        Replace(selected with { Start = at });
+        ChapterTime.Text = Stamp(at, true);
+        Seek(at);
+    }
+
+    private void ChapterTimePressed(object sender, MouseButtonEventArgs e)
+    {
+        if (!editing || saving || selected is null || !ChapterTime.CaptureMouse()) return;
+        ChapterTime.Focus();
+        var point = e.GetPosition(ChapterTime);
+        chapterDragOrigin = point;
+        chapterTimeBeforeDrag = ChapterTime.Text;
+        if (e.ClickCount > 1) ChapterTime.SelectAll();
+        else ChapterTime.Select(Math.Max(0, ChapterTime.GetCharacterIndexFromPoint(point, true)), 0);
+        e.Handled = true;
+    }
+
+    private void ChapterTimeMoved(object sender, MouseEventArgs e)
+    {
+        if (chapterDragOrigin is not { } origin || selected is null || !ChapterTime.IsMouseCaptured) return;
+        var delta = e.GetPosition(ChapterTime).X - origin.X;
+        if (chapterDragTime is null && Math.Abs(delta) < SystemParameters.MinimumHorizontalDragDistance) return;
+        const double millisecondsPerPixel = 25;
+        var maximum = Math.Max(0, Math.Ceiling(duration.TotalMilliseconds) - 1);
+        chapterDragTime = TimeSpan.FromMilliseconds(Math.Clamp(
+            Math.Round(selected.Start.TotalMilliseconds + delta * millisecondsPerPixel), 0, maximum));
+        ChapterTime.Cursor = Cursors.SizeWE;
+        ChapterTime.Text = Stamp(chapterDragTime.Value, true);
+        e.Handled = true;
+    }
+
+    private void ChapterTimeReleased(object sender, MouseButtonEventArgs e)
+    {
+        if (chapterDragOrigin is null) return;
+        FinishChapterTimeDrag(apply: true);
+        e.Handled = true;
+    }
+
+    private void ChapterTimeCaptureLost(object sender, MouseEventArgs e) => FinishChapterTimeDrag(apply: false);
+
+    private void FinishChapterTimeDrag(bool apply)
+    {
+        if (chapterDragOrigin is null) return;
+        var at = chapterDragTime;
+        chapterDragOrigin = null;
+        chapterDragTime = null;
+        ChapterTime.Cursor = null;
+        if (ChapterTime.IsMouseCaptured) ChapterTime.ReleaseMouseCapture();
+        if (at is null) return;
+        ChapterTime.Text = chapterTimeBeforeDrag ?? "";
+        if (apply && selected?.Start != at) SetChapterTime(at.Value);
+    }
+
+    private void CurrentTime(object sender, RoutedEventArgs e) => SetChapterTime(Position);
+    private void DeleteChapter(Chapter chapter)
+    {
+        if (!editing || saving) return;
+        var name = string.IsNullOrWhiteSpace(chapter.Name) ? "Без названия" : chapter.Name;
+        var dialog = new ConfirmDeleteWindow(this, $"{Stamp(chapter.Start, true)}   ·   {name}");
+        if (dialog.ShowDialog() != true || !chapters.Remove(chapter)) return;
+        deleted = chapter;
+        if (selected == chapter)
+        {
+            selected = null;
+            LoadSelection();
+        }
+        Changed();
+        SetStatus("Таймкод удалён. Ctrl+Z отменяет удаление.");
+    }
+
+    private void UndoDeletion()
+    {
+        if (deleted is null || !ValidateTime(deleted.Start, null)) return;
+        chapters.Add(deleted);
+        selected = deleted;
+        deleted = null;
+        Changed();
+        LoadSelection();
+    }
+
+    private async Task StepFrame(int direction)
+    {
+        if (!ready || path is null || saving) return;
+        SetPlaying(false);
+        var at = Position;
+        frameWork?.Cancel();
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        frameWork = request;
+        try
+        {
+            if (frameIndex is null || frameIndex.IsFaulted) frameIndex = MediaFiles.Frames(path, lifetime.Token);
+            var frames = await frameIndex.WaitAsync(request.Token);
+            if (request.IsCancellationRequested) return;
+            var index = frames.BinarySearch(at);
+            var displayed = index >= 0 ? index : ~index - 1;
+            var target = displayed + direction;
+            if (target < 0 || target >= frames.Count) return;
+            var next = frames[target];
+            frameWork = null;
+            Seek(next);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { Report(ErrorText(e)); }
+        finally { if (frameWork == request) frameWork = null; }
+    }
+
+    private void SetStatus(string? text)
+    {
+        Status.Text = text ?? "";
+        Status.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private static string ErrorText(Exception error) => error is Win32Exception
+        ? "Проверьте, доступны ли FFmpeg и FFprobe через PATH." : error.Message;
+
+    private void Report(string text)
+    {
+        SetStatus(text);
+        if (!sidebarOpen) SetSidebar(true);
+    }
+
+    private async void SaveClicked(object sender, RoutedEventArgs e) => await Save();
+
+    private async Task<bool> Save()
+    {
+        if (!editing || !dirty || saving || path is null || info is null) return !dirty;
+        if (chapters.Any(c => string.IsNullOrWhiteSpace(c.Name)))
+        {
+            Report("Введите название каждого таймкода перед сохранением.");
+            return false;
+        }
+        pendingPosition = Position;
+        resumePlaying = playing;
+        SetPlaying(false);
+        saving = true;
+        ready = false;
+        UpdateAmbient();
+        frameWork?.Cancel();
+        HidePreview();
+        Video.Close();
+        Video.Source = null;
+        UpdateEditor();
+        SetStatus("Сохраняем таймкоды в MP4…");
+        try
+        {
+            info = await MediaFiles.Write(path, info, chapters, duration, lifetime.Token);
+            dirty = false;
+            deleted = null;
+            SetStatus("Таймкоды сохранены в MP4");
+            return true;
+        }
+        catch (Exception e)
+        {
+            Report("Сохранение не удалось. " + ErrorText(e));
+            return false;
+        }
+        finally
+        {
+            saving = false;
+            UpdateEditor();
+            Video.Source = new Uri(path);
+            Video.Play();
+        }
+    }
+
+    private MessageBoxResult AskToSave() => MessageBox.Show(this,
+        "Сохранить изменения таймкодов в видео?\n\n«Нет» отбросит изменения. «Отмена» вернёт к редактору.",
+        "Несохранённые таймкоды", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+
+    private async void Done(object sender, RoutedEventArgs e)
+    {
+        if (saving) return;
+        if (dirty)
+        {
+            var answer = AskToSave();
+            if (answer == MessageBoxResult.Cancel || (answer == MessageBoxResult.Yes && !await Save())) return;
+            if (answer == MessageBoxResult.No)
+            {
+                chapters.Clear();
+                chapters.AddRange(info!.Chapters);
+                dirty = false;
+                DrawTimeline();
+            }
+        }
+        editing = false;
+        selected = deleted = null;
+        SetStatus(null);
+        UpdateEditor();
+    }
+
+    private async void ClosingWindow(object? sender, CancelEventArgs e)
+    {
+        if (ignoreClose) return;
+        if (saving) { e.Cancel = true; return; }
+        if (!dirty) return;
+        var answer = AskToSave();
+        e.Cancel = answer != MessageBoxResult.No;
+        if (answer == MessageBoxResult.Yes)
+        {
+            await Task.Yield();
+            if (await Save())
+            {
+                MediaFiles.Remember(path!, pendingPosition);
+                ignoreClose = true;
+                Close();
+            }
+        }
+    }
+
+    private void Minimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    private void Maximize(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    private void CloseWindow(object sender, RoutedEventArgs e) => Close();
+    private void FullscreenClicked(object sender, RoutedEventArgs e) => Fullscreen();
+
+    private void Fullscreen()
+    {
+        fullscreen = !fullscreen;
+        if (fullscreen)
+        {
+            previousWindowState = WindowState;
+            Header.Visibility = Visibility.Collapsed;
+            SetSidebar(false);
+            if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
+            WindowState = WindowState.Maximized;
+        }
+        else
+        {
+            WindowState = WindowState.Normal;
+            WindowState = previousWindowState;
+            Header.Visibility = Visibility.Visible;
+            if (editing) SetSidebar(true);
+        }
+    }
+
+    private nint HandleWindowMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
+    {
+        const int getMinMaxInfo = 0x0024;
+        const int windowPositionChanging = 0x0046;
+        const int enterSizeMove = 0x0231;
+        const int exitSizeMove = 0x0232;
+        switch (message)
+        {
+            case enterSizeMove:
+                interactiveResize = true;
+                break;
+            case windowPositionChanging when interactiveResize:
+                PrepareTopResize(hwnd, lParam);
+                break;
+            case exitSizeMove:
+                interactiveResize = false;
+                if (resizingFromTop)
+                {
+                    AmbientCache.RenderAtScale = .4;
+                    resizingFromTop = false;
+                }
+                break;
+            case getMinMaxInfo:
+                ConstrainMaximizedWindow(hwnd, lParam);
+                break;
+        }
+        return 0;
+    }
+
+    private void PrepareTopResize(nint hwnd, nint position)
+    {
+        const uint noSize = 0x0001, noMove = 0x0002, noCopyBits = 0x0100;
+        var proposed = Marshal.PtrToStructure<NativeWindowPosition>(position);
+        if ((proposed.Flags & (noSize | noMove)) != 0 || !GetWindowRect(hwnd, out var current) ||
+            proposed.Y == current.Top || proposed.Height == current.Bottom - current.Top) return;
+
+        // The top edge moves the window origin as it resizes. Avoid copying pixels from the old origin.
+        proposed.Flags |= noCopyBits;
+        Marshal.StructureToPtr(proposed, position, false);
+        if (resizingFromTop) return;
+        resizingFromTop = true;
+        AmbientCache.RenderAtScale = .25;
+    }
+
+    private void ConstrainMaximizedWindow(nint hwnd, nint lParam)
+    {
+        var monitor = MonitorFromWindow(hwnd, 2);
+        var bounds = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (monitor == 0 || !GetMonitorInfo(monitor, ref bounds)) return;
+        var limits = Marshal.PtrToStructure<MinMaxInfo>(lParam);
+        var area = fullscreen ? bounds.Monitor : bounds.Work;
+        limits.MaxPosition = new NativePoint { X = area.Left - bounds.Monitor.Left, Y = area.Top - bounds.Monitor.Top };
+        limits.MaxSize = new NativePoint { X = area.Right - area.Left, Y = area.Bottom - area.Top };
+        Marshal.StructureToPtr(limits, lParam, false);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern nint MonitorFromWindow(nint hwnd, uint flags);
+
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(nint hwnd, out NativeRect bounds);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo { public int Size; public NativeRect Monitor, Work; public uint Flags; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MinMaxInfo { public NativePoint Reserved, MaxSize, MaxPosition, MinTrackSize, MaxTrackSize; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeWindowPosition { public nint Window, InsertAfter; public int X, Y, Width, Height; public uint Flags; }
+
+    private async void KeyPressed(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && chapterDragOrigin is not null)
+        {
+            FinishChapterTimeDrag(apply: false);
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Escape && SpeedMenu.IsOpen)
+        {
+            SpeedMenu.IsOpen = false;
+            e.Handled = true;
+            return;
+        }
+        var modifiers = Keyboard.Modifiers;
+        var typing = Keyboard.FocusedElement is TextBoxBase;
+        if (!typing &&
+            (modifiers & ~(ModifierKeys.Control | ModifierKeys.Shift)) == ModifierKeys.None)
+        {
+            switch (e.Key)
+            {
+                case Key.Space:
+                    e.Handled = true;
+                    if (!e.IsRepeat && modifiers == ModifierKeys.None) TogglePlay();
+                    return;
+                case Key.Left:
+                case Key.Right:
+                    e.Handled = true;
+                    if (!ready || saving) return;
+                    var direction = e.Key == Key.Left ? -1 : 1;
+                    if (modifiers == ModifierKeys.None) Seek(Position + TimeSpan.FromSeconds(5 * direction));
+                    else await StepFrame(direction);
+                    return;
+                case Key.Up:
+                case Key.Down:
+                    e.Handled = true;
+                    var volumeStep = e.Key == Key.Up ? Volume.SmallChange : -Volume.SmallChange;
+                    Volume.Value = Math.Clamp(Volume.Value + volumeStep, Volume.Minimum, Volume.Maximum);
+                    ShowControls();
+                    return;
+            }
+        }
+        if (modifiers == ModifierKeys.Control)
+        {
+            if (e.Key == Key.O) { OpenFile(sender, e); e.Handled = true; }
+            if (e.Key == Key.S && editing) { e.Handled = true; await Save(); }
+            if (e.Key == Key.Z && editing && !typing)
+            { UndoDeletion(); e.Handled = true; }
+            return;
+        }
+        if (e.Key == Key.F11 || (e.Key == Key.Escape && fullscreen))
+        { Fullscreen(); e.Handled = true; return; }
+    }
+}
