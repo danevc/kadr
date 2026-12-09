@@ -53,6 +53,12 @@
           </Border>
           <TextBlock Text="Кадр" FontFamily="{StaticResource DisplayTypeface}" FontSize="18" FontWeight="SemiBold"
                      Margin="9,0,0,0" VerticalAlignment="Center"/>
+          <Button Width="32" Height="29" Margin="10,0,0,0" Click="OpenSettings" shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                  Style="{StaticResource IconButton}" Tag="{StaticResource ChromeHover}"
+                  ToolTip="Настройки" AutomationProperties.Name="Настройки">
+            <Path Data="M 1,4 H 15 M 1,12 H 15 M 5,2 V 6 M 11,10 V 14" Width="16" Height="16"
+                  Stroke="{StaticResource Ink}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+          </Button>
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" shell:WindowChrome.IsHitTestVisibleInChrome="True">
           <Button Style="{StaticResource CaptionButton}" Click="Minimize" ToolTip="Свернуть" AutomationProperties.Name="Свернуть">
@@ -212,7 +218,21 @@
           </Border>
           <StackPanel DockPanel.Dock="Bottom" Margin="17,12,17,16">
             <StackPanel x:Name="EditorTools" Visibility="Collapsed">
-              <Button Content="+ Добавить таймкод" Click="AddChapter" Margin="0,0,0,8"/>
+              <DockPanel Margin="0,0,0,8">
+                <Button DockPanel.Dock="Right" Width="36" Margin="6,0,0,0" Click="CopyChapters"
+                        ToolTip="Скопировать таймкоды" AutomationProperties.Name="Скопировать таймкоды"
+                        Style="{StaticResource IconButton}" Tag="{StaticResource ChromeHover}" Background="#252230">
+                  <Path Data="M 6,5 H 14 V 14 H 6 Z M 10,2 H 3 V 11" Width="16" Height="16"
+                        Stroke="{StaticResource Accent}" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                </Button>
+                <Button DockPanel.Dock="Right" Width="36" Margin="6,0,0,0" Click="ImportChapters"
+                        ToolTip="Импорт таймкодов из текста" AutomationProperties.Name="Импорт таймкодов из текста"
+                        Style="{StaticResource IconButton}" Tag="{StaticResource ChromeHover}" Background="#252230">
+                  <Path Data="M 8,2 V 10 M 4,6 L 8,10 L 12,6 M 2,11 V 14 H 14 V 11" Width="16" Height="16"
+                        Stroke="{StaticResource Accent}" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                </Button>
+                <Button Content="+ Добавить таймкод" Click="AddChapter"/>
+              </DockPanel>
               <Border x:Name="SelectionEditor" Visibility="Collapsed" Background="#211E2B" CornerRadius="10" Padding="10">
                 <StackPanel>
                   <TextBlock Text="Название" Foreground="{StaticResource Muted}"/>

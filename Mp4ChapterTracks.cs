@@ -6,6 +6,90 @@ namespace Kadr;
 
 internal static class Mp4ChapterTracks
 {
+    public static void WriteWithoutRemux(string source, string destination, IReadOnlyList<Chapter> chapters)
+    {
+        using var input = File.OpenRead(source);
+        using var reader = new BinaryReader(input);
+        var boxes = Children(reader, input.Length).ToArray();
+        var movies = boxes.Where(b => b.Type == "moov").ToArray();
+        if (movies.Length != 1 || boxes[^1].End != input.Length || boxes.Any(b => b.Type is "moof" or "mfra"))
+            throw new IOException("Не удалось безопасно обновить главы в этом MP4.");
+        foreach (var box in boxes)
+        {
+            input.Position = box.Start;
+            if (ReadUInt32(reader) == 0) throw new IOException("MP4 содержит блок неопределённого размера.");
+        }
+        var movie = movies[0];
+        // Reuse the original movie header and leave media bytes at their original offsets.
+        using var content = new MemoryStream();
+        using var userData = new MemoryStream();
+        input.Position = movie.Payload;
+        foreach (var child in Children(reader, movie.End))
+        {
+            if (child.Type == "udta")
+            {
+                foreach (var item in Children(reader, child.End))
+                    if (item.Type != "chpl") userData.Write(ReadBox(reader, item));
+            }
+            else
+            {
+                var bytes = ReadBox(reader, child);
+                if (child.Type == "trak")
+                {
+                    input.Position = child.Payload;
+                    foreach (var reference in Children(reader, child.End).Where(b => b.Type == "tref"))
+                    foreach (var entry in Children(reader, reference.End).Where(b => b.Type == "chap"))
+                        "free"u8.CopyTo(bytes.AsSpan(checked((int)(entry.Start - child.Start + 4)), 4));
+                }
+                content.Write(bytes);
+            }
+        }
+        if (chapters.Count > 0)
+        {
+            if (chapters.Count > 255) throw new IOException("Этот способ записи поддерживает до 255 таймкодов.");
+            using var chapterData = new MemoryStream();
+            chapterData.Write([1, 0, 0, 0, 0, 0, 0, 0, (byte)chapters.Count]);
+            var timestamp = new byte[8];
+            foreach (var chapter in chapters)
+            {
+                var name = Encoding.UTF8.GetBytes(chapter.Name);
+                if (name.Length > 255) throw new IOException("Сократите название таймкода для записи в этот MP4.");
+                BinaryPrimitives.WriteInt64BigEndian(timestamp, chapter.Start.Ticks);
+                chapterData.Write(timestamp);
+                chapterData.WriteByte((byte)name.Length);
+                chapterData.Write(name);
+            }
+            WriteBox(userData, "chpl", chapterData.ToArray());
+        }
+        if (userData.Length > 0) WriteBox(content, "udta", userData.ToArray());
+        using var output = File.Open(destination, FileMode.CreateNew, FileAccess.Write);
+        input.Position = 0;
+        input.CopyTo(output);
+        if (movie.End == input.Length) output.SetLength(movie.Start);
+        else
+        {
+            output.Position = movie.Start + 4;
+            output.Write("free"u8);
+        }
+        output.Position = output.Length;
+        WriteBox(output, "moov", content.ToArray());
+    }
+
+    private static byte[] ReadBox(BinaryReader reader, (string Type, long Start, long Payload, long End) box)
+    {
+        reader.BaseStream.Position = box.Start;
+        return reader.ReadBytes(checked((int)(box.End - box.Start)));
+    }
+
+    private static void WriteBox(Stream stream, string type, byte[] payload)
+    {
+        Span<byte> size = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(size, checked((uint)payload.Length + 8));
+        stream.Write(size);
+        stream.Write(Encoding.ASCII.GetBytes(type));
+        stream.Write(payload);
+    }
+
     // Track references distinguish chapter text from unrelated data and subtitle streams.
     public static HashSet<uint> Read(string path)
     {
@@ -20,7 +104,7 @@ internal static class Mp4ChapterTracks
         return tracks;
     }
 
-    private static IEnumerable<(string Type, long End)> Children(BinaryReader reader, long end)
+    private static IEnumerable<(string Type, long Start, long Payload, long End)> Children(BinaryReader reader, long end)
     {
         var file = reader.BaseStream;
         while (file.Position <= end - 8)
@@ -32,7 +116,7 @@ internal static class Mp4ChapterTracks
                 size = BinaryPrimitives.ReadInt64BigEndian(reader.ReadBytes(8));
             if (size == 0) size = end - start;
             if (size < file.Position - start || size > end - start) yield break;
-            yield return (type, start + size);
+            yield return (type, start, file.Position, start + size);
             file.Position = start + size;
         }
     }

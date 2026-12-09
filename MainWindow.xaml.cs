@@ -38,6 +38,7 @@ public partial class MainWindow : Window
     private double sidebarWidth = 319, sidebarDragOffset;
     private CancellationTokenSource? previewWork, frameWork;
     private Task<List<TimeSpan>>? frameIndex;
+    private PlayerSettings settings = PlayerSettings.Load();
     private MediaInfo? info;
     private SystemMediaTransportControls? transport;
     private Chapter? selected, active;
@@ -58,6 +59,7 @@ public partial class MainWindow : Window
     public MainWindow(string? initialPath = null)
     {
         InitializeComponent();
+        Activated += (_, _) => settings = PlayerSettings.Load();
         SourceInitialized += (_, _) => ((HwndSource)PresentationSource.FromVisual(this)).AddHook(HandleWindowMessage);
         timer.Tick += (_, _) => Tick();
         timer.Start();
@@ -72,9 +74,15 @@ public partial class MainWindow : Window
                 transport.PlaybackStatus = MediaPlaybackStatus.Closed;
                 transport.IsEnabled = false;
             }
-            if (path is not null && ready) MediaFiles.Remember(path, Position);
+            if (path is not null && ready && settings.RememberPosition) MediaFiles.Remember(path, Position);
             Video.Close();
         };
+    }
+
+    private void OpenSettings(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SettingsWindow(this, settings);
+        if (dialog.ShowDialog() == true) settings = dialog.Settings;
     }
 
     private void OpenFile(object sender, RoutedEventArgs e)
@@ -104,7 +112,7 @@ public partial class MainWindow : Window
     {
         path = System.IO.Path.GetFullPath(file);
         Title = $"{System.IO.Path.GetFileName(path)} — Кадр";
-        pendingPosition = MediaFiles.Resume(path);
+        pendingPosition = settings.RememberPosition ? MediaFiles.Resume(path) : TimeSpan.Zero;
         resumePlaying = true;
         Video.Source = new Uri(path);
         Video.Volume = Volume.Value;
@@ -736,6 +744,42 @@ public partial class MainWindow : Window
         loadingFields = false;
     }
 
+    private void CopyChapters(object sender, RoutedEventArgs e)
+    {
+        if (!editing || saving) return;
+        if (chapters.Count == 0)
+        {
+            SetStatus("В списке пока нет таймкодов.");
+            return;
+        }
+        try
+        {
+            Clipboard.SetDataObject(ChapterText.Format(chapters), true);
+            SetStatus($"Таймкоды скопированы ({chapters.Count}).");
+        }
+        catch (ExternalException)
+        {
+            SetStatus("Не удалось скопировать таймкоды. Попробуйте ещё раз.");
+        }
+    }
+
+    private void ImportChapters(object sender, RoutedEventArgs e)
+    {
+        if (!editing || !ready || saving) return;
+        SetPlaying(false);
+        var dialog = new ImportChaptersWindow(this, duration);
+        if (dialog.ShowDialog() != true) return;
+        var added = 0;
+        foreach (var chapter in dialog.Chapters)
+        {
+            if (!IsChapterTimeAvailable(chapter.Start)) continue;
+            chapters.Add(chapter);
+            added++;
+        }
+        if (added > 0) Changed();
+        SetStatus($"Добавлено: {added}. Совпадений пропущено: {dialog.Chapters.Count - added}.");
+    }
+
     private void AddChapter(object sender, RoutedEventArgs e)
     {
         if (!editing || !ready || saving) return;
@@ -1033,7 +1077,7 @@ public partial class MainWindow : Window
             await Task.Yield();
             if (await Save())
             {
-                MediaFiles.Remember(path!, pendingPosition);
+                if (settings.RememberPosition) MediaFiles.Remember(path!, pendingPosition);
                 ignoreClose = true;
                 Close();
             }
@@ -1174,7 +1218,7 @@ public partial class MainWindow : Window
                     e.Handled = true;
                     if (!ready || saving) return;
                     var direction = e.Key == Key.Left ? -1 : 1;
-                    if (modifiers == ModifierKeys.None) Seek(Position + TimeSpan.FromSeconds(5 * direction));
+                    if (modifiers == ModifierKeys.None) Seek(Position + TimeSpan.FromSeconds(settings.SeekSeconds * direction));
                     else await StepFrame(direction);
                     return;
                 case Key.Up:

@@ -18,7 +18,7 @@
 1. Распакуйте ZIP целиком и запустите `Kadr.exe`. Сборка включает среду .NET и проверена на Windows 11 x64.
 2. Откройте видео через `Ctrl+O` или перетащите его в окно. Плеер рассчитан на MP4, MOV и WMV. Воспроизведение зависит от системных декодеров.
 3. Для работы с таймкодами, миниатюрами и покадровой навигацией установите [FFmpeg и FFprobe для Windows](https://ffmpeg.org/download.html#build-windows) и добавьте папку с ними в `PATH`. Обычное воспроизведение и перемотка работают с системными декодерами.
-4. Откройте **Таймкоды → Редактировать таймкоды**. Чтобы записать изменения в исходный MP4, нажмите **Сохранить** или `Ctrl+S`.
+4. Откройте **Таймкоды → Редактировать таймкоды**. Кнопка со стрелкой рядом с «Добавить таймкод» принимает строки вида `0:00 Вступление`. Отметки на занятом времени пропускаются. Чтобы записать изменения в исходный MP4, нажмите **Сохранить** или `Ctrl+S`.
 
 Если первая глава начинается позже нуля, другие плееры могут показать служебную главу «До первой главы». Кадр скрывает её.
 
@@ -57,7 +57,7 @@ Kadr is a Windows video player with a timestamp editor. Use it for everyday play
 1. Extract the entire ZIP and run `Kadr.exe`. This build includes the .NET runtime and was tested on Windows 11 x64.
 2. Open a video with `Ctrl+O` or drag it into the window. Kadr targets MP4, MOV, and WMV. Playback depends on the system codecs.
 3. Install [FFmpeg and FFprobe for Windows](https://ffmpeg.org/download.html#build-windows) and add their folder to `PATH` for timestamp tools, thumbnails, and frame stepping. Standard playback and seeking use the system codecs.
-4. Choose **Таймкоды → Редактировать таймкоды** (*Timestamps → Edit timestamps*) in the Russian-language interface. To write changes to the original MP4, select **Сохранить** (*Save*) or press `Ctrl+S`.
+4. Choose **Таймкоды → Редактировать таймкоды** (*Timestamps → Edit timestamps*) in the Russian-language interface. The arrow button next to *Add timestamp* imports lines such as `0:00 Introduction` and skips occupied positions. To write changes to the original MP4, select **Сохранить** (*Save*) or press `Ctrl+S`.
 
 If the first chapter starts after zero, other players may display a placeholder chapter before it. Kadr hides this chapter.
 

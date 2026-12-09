@@ -56,7 +56,7 @@ internal static class MediaFiles
         }
     }
 
-    public static async Task<MediaInfo> Read(string path, CancellationToken token)
+    public static async Task<MediaInfo> Read(string path, CancellationToken token, bool includeChapterTracks = false)
     {
         var version = Version(path);
         using var data = await Run("ffprobe", token, "-v", "error", "-show_chapters", "-show_streams", "-show_format", "-of", "json", path);
@@ -77,7 +77,7 @@ internal static class MediaFiles
                 uint.TryParse(hex.AsSpan(2), NumberStyles.HexNumber, Invariant, out var track) && referenced.Contains(track))
             {
                 chapterTracks.Add(stream.GetProperty("index").GetInt32());
-                continue;
+                if (!includeChapterTracks) continue;
             }
             var properties = new[] { "codec_name", "codec_type", "width", "height", "channels", "sample_rate" };
             streams.Add(string.Join("|", properties.Select(p => stream.TryGetProperty(p, out var value) ? value.ToString() : "")
@@ -154,13 +154,26 @@ internal static class MediaFiles
             var args = new List<string> { "-v", "error", "-nostdin", "-n", "-i", path, "-f", "ffmetadata", "-i", metadata, "-map", "0" };
             foreach (var track in original.ChapterTracks) args.AddRange(["-map", $"-0:{track}"]);
             args.AddRange(["-map_metadata", "0", "-map_chapters", "1", "-c", "copy", "-movflags", "+faststart+use_metadata_tags", temporary]);
-            using var result = await Run("ffmpeg", token, args.ToArray());
-            var check = await Read(temporary, token);
-            if (!check.Streams.SequenceEqual(original.Streams) ||
-                original.Tags.Any(tag => !check.Tags.TryGetValue(tag.Key, out var value) || value != tag.Value) ||
-                check.Chapters.Count != chapters.Count || check.Chapters.Zip(chapters).Any(pair =>
-                    pair.First.Name != pair.Second.Name || (pair.First.Start - pair.Second.Start).Duration() > TimeSpan.FromMilliseconds(1)))
-                throw new IOException("Проверка дорожек, метаданных или таймкодов не прошла. Исходный MP4 сохранён.");
+            MediaInfo? check = null;
+            try
+            {
+                using var result = await Run("ffmpeg", token, args.ToArray());
+                check = await Read(temporary, token);
+            }
+            catch (IOException e) when (e.Message.Contains("Could not find tag for codec none", StringComparison.OrdinalIgnoreCase))
+            {
+            }
+            if (check is null || VerificationError(check, original, chapters) is not null)
+            {
+                token.ThrowIfCancellationRequested();
+                File.Delete(temporary);
+                var allOriginal = await Read(path, token, includeChapterTracks: true);
+                await Task.Run(() => Mp4ChapterTracks.WriteWithoutRemux(path, temporary, chapters), token);
+                var allUpdated = await Read(temporary, token, includeChapterTracks: true);
+                if (VerificationError(allUpdated, allOriginal, chapters) is { } error)
+                    throw new IOException($"{error} Исходный MP4 сохранён.");
+                check = await Read(temporary, token);
+            }
             token.ThrowIfCancellationRequested();
             ReplaceVerified(temporary, path, original.Version);
             return check with { Version = Version(path) };
@@ -172,6 +185,21 @@ internal static class MediaFiles
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
         }
+    }
+
+    private static string? VerificationError(MediaInfo updated, MediaInfo original, IReadOnlyList<Chapter> chapters)
+    {
+        if (!updated.Streams.SequenceEqual(original.Streams))
+            return "После записи изменился список дорожек.";
+        if (original.Tags.Any(tag => !updated.Tags.TryGetValue(tag.Key, out var value) || value != tag.Value))
+            return "После записи изменились метаданные видео.";
+        if (updated.Chapters.Count != chapters.Count)
+            return $"Не совпало число таймкодов. Ожидалось {chapters.Count}, записано {updated.Chapters.Count}.";
+        for (var i = 0; i < chapters.Count; i++)
+            if (updated.Chapters[i].Name != chapters[i].Name ||
+                (updated.Chapters[i].Start - chapters[i].Start).Duration() > TimeSpan.FromMilliseconds(1))
+                return $"Не совпало время или название таймкода №{i + 1}.";
+        return null;
     }
 
     private static void ReplaceVerified(string temporary, string path, string version)
