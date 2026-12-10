@@ -95,23 +95,6 @@ internal static class MediaFiles
     private static string? Tag(JsonElement element, string key) =>
         element.TryGetProperty("tags", out var tags) && tags.TryGetProperty(key, out var value) ? value.GetString() : null;
 
-    public static async Task<List<TimeSpan>> Frames(string path, CancellationToken token)
-    {
-        using var data = await Run("ffprobe", token, "-v", "error", "-select_streams", "v:0", "-show_frames",
-            "-show_entries", "frame=best_effort_timestamp_time", "-of", "csv=p=0", path);
-        using var reader = new StreamReader(data);
-        var frames = new List<TimeSpan>();
-        while (await reader.ReadLineAsync(token) is { } line)
-        {
-            var timestamp = line.Split(',', 2)[0];
-            if (double.TryParse(timestamp, NumberStyles.Float, Invariant, out var seconds))
-                frames.Add(TimeSpan.FromSeconds(seconds));
-        }
-        if (frames.Count == 0) throw new IOException("В видео не найдены временные метки кадров.");
-        var start = frames.Min();
-        return frames.Select(t => t - start).Distinct().Order().ToList();
-    }
-
     public static async Task<BitmapImage> Frame(string path, TimeSpan at, int width, CancellationToken token)
     {
         // WPF displays bitmaps with square pixels, so bake the video's pixel aspect ratio into the size.

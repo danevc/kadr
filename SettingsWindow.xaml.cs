@@ -13,6 +13,7 @@ public partial class SettingsWindow : Window
         Owner = owner;
         Settings = settings;
         RememberPosition.IsChecked = settings.RememberPosition;
+        StartMuted.IsChecked = settings.StartMuted;
         SeekOne.IsChecked = settings.SeekSeconds == 1;
         SeekFive.IsChecked = settings.SeekSeconds == 5;
         SeekThirty.IsChecked = settings.SeekSeconds == 30;
@@ -21,7 +22,7 @@ public partial class SettingsWindow : Window
     private void Save(object sender, RoutedEventArgs e)
     {
         var settings = new PlayerSettings(RememberPosition.IsChecked == true,
-            SeekOne.IsChecked == true ? 1 : SeekThirty.IsChecked == true ? 30 : 5);
+            SeekOne.IsChecked == true ? 1 : SeekThirty.IsChecked == true ? 30 : 5, StartMuted.IsChecked == true);
         try
         {
             settings.Save();

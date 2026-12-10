@@ -1,5 +1,13 @@
 # Что нового
 
+## [0.2.0](https://github.com/danevc/kadr/releases/tag/v0.2.0)
+
+- Встроенный libmpv для воспроизведения, точной перемотки и покадрового шага. Поддерживаются MP4 со звуком PCM, включая дорожки с тегом ipcm.
+- Двойной щелчок по видео переключает полноэкранный режим. При переключении окно сразу меняет размер.
+- Настройка «Открывать видео без звука», переключение звука по значку динамика и выдвижной ползунок громкости.
+- Анимации открытия и закрытия окна и кнопки воспроизведения.
+
+
 ## [0.1.1](https://github.com/danevc/kadr/releases/tag/v0.1.1)
 
 - Импорт и копирование таймкодов текстом с миллисекундами.
@@ -19,13 +27,20 @@
 
 ## English
 
+### [0.2.0](https://github.com/danevc/kadr/releases/tag/v0.2.0)
+
+- Bundled libmpv for playback, exact seeking, and frame stepping. Supports MP4 with PCM audio, including ipcm tracks.
+- Double-click the video to toggle fullscreen. The window switches sizes immediately.
+- Start videos muted, toggle sound with the speaker button, and reveal the volume slider on hover.
+- Opening and closing animations and animated play/pause feedback.
+
+
 ### [0.1.1](https://github.com/danevc/kadr/releases/tag/v0.1.1)
 
-- Импорт и копирование таймкодов текстом с миллисекундами.
-- Настройки восстановления позиции и шага перемотки стрелками на 1, 5 или 30 секунд.
-- Исправления сохранения глав MP4 при наличии служебных дорожек.
-- Обновлённая иконка видеофайлов.
-
+- Import and copy timestamps with millisecond precision.
+- Configure resume and arrow-key seek intervals of 1, 5, or 30 seconds.
+- Fix MP4 chapter saving for files with auxiliary tracks.
+- Updated video file icon.
 
 ### [0.1.0](https://github.com/danevc/kadr/releases/tag/v0.1.0)
 

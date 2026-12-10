@@ -11,6 +11,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Windows.Media;
@@ -30,14 +31,18 @@ public partial class MainWindow : Window
     private static readonly TimeSpan ControlsIdle = TimeSpan.FromMilliseconds(720);
     private static readonly TimeSpan MinimumChapterSpacing = TimeSpan.FromMilliseconds(1);
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(80) };
+    private readonly DispatcherTimer videoClickTimer = new() { Interval = TimeSpan.FromMilliseconds(GetDoubleClickTime()) };
     private readonly CancellationTokenSource lifetime = new();
     private readonly List<Chapter> chapters = [];
     private readonly Dictionary<int, BitmapImage> previews = [];
     private readonly List<TimelineSegment> segments = [];
     private TimelineSegment? hoveredSegment;
     private double sidebarWidth = 319, sidebarDragOffset;
-    private CancellationTokenSource? previewWork, frameWork;
-    private Task<List<TimeSpan>>? frameIndex;
+    private CancellationTokenSource? previewWork;
+    private MpvPlayback? playback;
+    private double playbackSpeed = 1, audibleVolume = .7;
+    private bool muted;
+    private bool stepping;
     private PlayerSettings settings = PlayerSettings.Load();
     private MediaInfo? info;
     private SystemMediaTransportControls? transport;
@@ -52,7 +57,12 @@ public partial class MainWindow : Window
     private DateTime lastMotion;
     private bool ready, playing, editing, sidebarOpen, dirty, saving, loadingFields, resumePlaying, ignoreClose;
     private WindowState previousWindowState;
+    private NativeRect previousWindowBounds, previousVisibleBounds;
+    private bool windowedSidebarOpen;
+    private WindowChrome? previousWindowChrome;
+    private ResizeMode previousResizeMode;
     private bool fullscreen, interactiveResize, resizingFromTop;
+    private bool volumeRevealed, closingTransition;
     private Chapter? deleted;
     private int previewKey = -1;
 
@@ -61,12 +71,25 @@ public partial class MainWindow : Window
         InitializeComponent();
         Activated += (_, _) => settings = PlayerSettings.Load();
         SourceInitialized += (_, _) => ((HwndSource)PresentationSource.FromVisual(this)).AddHook(HandleWindowMessage);
-        timer.Tick += (_, _) => Tick();
+        if (SystemParameters.ClientAreaAnimation) Opacity = 0;
+        ContentRendered += (_, _) =>
+        {
+            if (!closingTransition && Opacity < 1) Fade(this, 1);
+        };
+        timer.Tick += (_, _) => OnTimer();
         timer.Start();
+        videoClickTimer.Tick += (_, _) =>
+        {
+            videoClickTimer.Stop();
+            TogglePlay();
+        };
+        CompositionTarget.Rendering += RenderVideo;
         if (initialPath is not null) Loaded += (_, _) => Open(initialPath);
         Closed += (_, _) =>
         {
             timer.Stop();
+            videoClickTimer.Stop();
+            CompositionTarget.Rendering -= RenderVideo;
             lifetime.Cancel();
             if (transport is not null)
             {
@@ -75,7 +98,7 @@ public partial class MainWindow : Window
                 transport.IsEnabled = false;
             }
             if (path is not null && ready && settings.RememberPosition) MediaFiles.Remember(path, Position);
-            Video.Close();
+            ClosePlayback();
         };
     }
 
@@ -114,9 +137,9 @@ public partial class MainWindow : Window
         Title = $"{System.IO.Path.GetFileName(path)} — Кадр";
         pendingPosition = settings.RememberPosition ? MediaFiles.Resume(path) : TimeSpan.Zero;
         resumePlaying = true;
-        Video.Source = new Uri(path);
-        Video.Volume = Volume.Value;
-        Video.Play();
+        muted = settings.StartMuted;
+        UpdateMuteButton();
+        if (!StartPlayback(path)) return;
         try
         {
             info = await MediaFiles.Read(path, lifetime.Token);
@@ -130,16 +153,59 @@ public partial class MainWindow : Window
         UpdateEditorAvailability();
     }
 
-    private void MediaOpened(object sender, RoutedEventArgs e)
+    private bool StartPlayback(string file)
     {
-        if (!Video.NaturalDuration.HasTimeSpan || Video.NaturalDuration.TimeSpan <= TimeSpan.Zero) return;
-        duration = Video.NaturalDuration.TimeSpan;
+        try
+        {
+            playback = new MpvPlayback();
+            playback.SetVolume(Volume.Value);
+            playback.Mute(muted);
+            playback.SetSpeed(playbackSpeed);
+            playback.Open(file);
+            return true;
+        }
+        catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or
+                                   EntryPointNotFoundException or InvalidOperationException)
+        {
+            MediaFailed(e is DllNotFoundException ? "Не найдена библиотека libmpv-2.dll." : e.Message);
+            return false;
+        }
+    }
+
+    private void ClosePlayback()
+    {
+        playback?.Dispose();
+        playback = null;
+        stepping = false;
+        Video.Source = null;
+    }
+
+    private void RenderVideo(object? sender, EventArgs e)
+    {
+        playback?.ReadEvents(MediaOpened, UpdateAmbient, UpdateFrameStepPosition, MediaFailed);
+        if (!ready || playback?.Render() is not { } frame) return;
+        if (Video.Source != frame) Video.Source = frame;
+        UpdateFrameStepPosition();
+    }
+
+    private void UpdateFrameStepPosition()
+    {
+        if (!stepping || playback is null) return;
+        pausedPosition = playback.Position;
+        Tick();
+    }
+
+    private void MediaOpened()
+    {
+        if (playback is null || playback.Duration <= 0) return;
+        duration = TimeSpan.FromSeconds(playback.Duration);
         TotalTime.Text = Stamp(duration);
         ready = true;
         RegisterMediaControls();
         UpdateAmbient();
         var restore = pendingPosition < duration ? pendingPosition : TimeSpan.Zero;
-        Seek(restore);
+        pausedPosition = restore;
+        if (restore > TimeSpan.Zero) Seek(restore);
         SetPlaying(resumePlaying);
         if (Welcome.Visibility == Visibility.Visible)
         {
@@ -151,49 +217,67 @@ public partial class MainWindow : Window
         UpdateEditorAvailability();
     }
 
-    private void MediaFailed(object sender, ExceptionRoutedEventArgs e) =>
-        MessageBox.Show(this, "Windows не смог открыть видео.\n" + e.ErrorException.Message, "Кадр",
+    private void MediaFailed(string error)
+    {
+        ClosePlayback();
+        ready = playing = false;
+        MessageBox.Show(this, "Не удалось воспроизвести видео.\n" + error, "Кадр",
             MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
 
-    private void MediaEnded(object sender, RoutedEventArgs e)
+    private void MediaEnded()
     {
         SetPlaying(false);
         pausedPosition = duration;
         ShowControls();
     }
 
-    private TimeSpan Position => playing ? Video.Position : pausedPosition;
+    private TimeSpan Position => playing && playback is not null ? playback.Position : pausedPosition;
 
     private void Seek(TimeSpan at)
     {
         if (!ready) return;
         var bounded = at < TimeSpan.Zero ? TimeSpan.Zero : at > duration ? duration : at;
-        frameWork?.Cancel();
+        stepping = false;
         pausedPosition = bounded;
-        Video.Position = bounded;
+        playback?.Seek(bounded);
         Tick();
     }
 
     private void SetPlaying(bool play)
     {
-        if (!ready || saving) return;
-        if (play)
-        {
-            frameWork?.Cancel();
-            Video.Position = Position >= duration ? TimeSpan.Zero : Position;
-            Video.Play();
-        }
-        else
-        {
-            pausedPosition = Position;
-            Video.Pause();
-        }
+        if (!ready || saving || playback is null) return;
+        stepping = false;
+        if (play && Position >= duration) Seek(TimeSpan.Zero);
+        if (!play) pausedPosition = Position;
+        playback.Pause(!play);
         playing = play;
         if (transport is not null)
             transport.PlaybackStatus = play ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Paused;
-        PlayGlyph.Data = play ? PauseShape : PlayShape;
+        UpdatePlayGlyph(play);
         System.Windows.Automation.AutomationProperties.SetName(PlayButton, play ? "Пауза" : "Воспроизведение");
         ShowControls();
+    }
+
+    private void UpdatePlayGlyph(bool play)
+    {
+        var shape = play ? PauseShape : PlayShape;
+        if (ReferenceEquals(PlayGlyph.Data, shape)) return;
+        PlayGlyph.Data = shape;
+        if (!SystemParameters.ClientAreaAnimation) return;
+
+        var duration = TimeSpan.FromMilliseconds(155);
+        var scale = new DoubleAnimation(.78, 1, duration)
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        PlayGlyphScale.BeginAnimation(ScaleTransform.ScaleXProperty, scale);
+        PlayGlyphScale.BeginAnimation(ScaleTransform.ScaleYProperty, scale);
+        PlayGlyph.BeginAnimation(OpacityProperty, new DoubleAnimation(.45, 1, duration)
+        {
+            FillBehavior = FillBehavior.Stop
+        });
     }
 
     private void TogglePlay()
@@ -234,10 +318,78 @@ public partial class MainWindow : Window
     }
 
     private void PlayClicked(object sender, RoutedEventArgs e) => TogglePlay();
-    private void VideoClicked(object sender, MouseButtonEventArgs e) => TogglePlay();
+    private void VideoClicked(object sender, MouseButtonEventArgs e)
+    {
+        if (!ready || saving) return;
+
+        if (e.ClickCount == 2 && videoClickTimer.IsEnabled)
+        {
+            videoClickTimer.Stop();
+            Fullscreen();
+            return;
+        }
+
+        if (videoClickTimer.IsEnabled)
+        {
+            videoClickTimer.Stop();
+            TogglePlay();
+        }
+
+        videoClickTimer.Start();
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();
     private void VolumeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (Video is not null) Video.Volume = e.NewValue;
+        if (e.NewValue > 0) audibleVolume = e.NewValue;
+        playback?.SetVolume(e.NewValue);
+        if (IsInitialized) UpdateMuteButton();
+    }
+
+    private void ToggleMute(object sender, RoutedEventArgs e)
+    {
+        muted = !(muted || Volume.Value == 0);
+        if (!muted && Volume.Value == 0) Volume.Value = audibleVolume;
+        playback?.Mute(muted);
+        UpdateMuteButton();
+    }
+
+    private void UpdateMuteButton()
+    {
+        var silent = muted || Volume.Value == 0;
+        VolumeWaves.Visibility = silent ? Visibility.Collapsed : Visibility.Visible;
+        VolumeCross.Visibility = silent ? Visibility.Visible : Visibility.Collapsed;
+        var action = silent ? "Включить звук" : "Выключить звук";
+        MuteButton.ToolTip = action;
+        System.Windows.Automation.AutomationProperties.SetName(MuteButton, action);
+    }
+
+    private void VolumeHoverChanged(object sender, MouseEventArgs e)
+    {
+        var reveal = VolumeControls.IsMouseOver || Volume.IsMouseCaptured;
+        if (reveal == volumeRevealed) return;
+        volumeRevealed = reveal;
+        if (reveal) VolumeReveal.Visibility = Visibility.Visible;
+        VolumeReveal.IsHitTestVisible = reveal;
+
+        var width = reveal ? Volume.Width : 0;
+        var duration = TimeSpan.FromMilliseconds(reveal ? 175 : 145);
+        if (SystemParameters.ClientAreaAnimation)
+            VolumeReveal.BeginAnimation(WidthProperty, new DoubleAnimation(width, duration)
+            {
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+            });
+        else
+        {
+            VolumeReveal.BeginAnimation(WidthProperty, null);
+            VolumeReveal.Width = width;
+        }
+
+        Fade(VolumeReveal, reveal ? 1 : 0, () =>
+        {
+            if (!volumeRevealed) VolumeReveal.Visibility = Visibility.Collapsed;
+        }, duration);
     }
 
     private void VolumePressed(object sender, MouseButtonEventArgs e)
@@ -277,13 +429,14 @@ public partial class MainWindow : Window
             var item = new Button
             {
                 Content = label,
-                Background = Video.SpeedRatio == speed ? new SolidColorBrush(Color.FromRgb(68, 51, 91)) : Brushes.Transparent,
-                Foreground = Video.SpeedRatio == speed ? Accent : (Brush)FindResource("Ink"),
+                Background = playbackSpeed == speed ? new SolidColorBrush(Color.FromRgb(68, 51, 91)) : Brushes.Transparent,
+                Foreground = playbackSpeed == speed ? Accent : (Brush)FindResource("Ink"),
                 Padding = new Thickness(12, 6, 12, 6)
             };
             item.Click += (_, _) =>
             {
-                Video.SpeedRatio = speed;
+                playbackSpeed = speed;
+                playback?.SetSpeed(speed);
                 SpeedButton.Content = label;
                 SpeedMenu.IsOpen = false;
             };
@@ -296,6 +449,12 @@ public partial class MainWindow : Window
     {
         if (Stage.IsMouseOver) ShowControls();
         else if (playing && !editing) HideControls();
+    }
+
+    private void OnTimer()
+    {
+        if (playing && playback?.EndReached == true) MediaEnded();
+        Tick();
     }
 
     private void Tick()
@@ -363,13 +522,15 @@ public partial class MainWindow : Window
     {
         var stageWidth = Stage.ActualWidth;
         var stageHeight = Stage.ActualHeight;
-        if (!ready || Video.NaturalVideoWidth <= 0 || Video.NaturalVideoHeight <= 0 || stageWidth <= 0 || stageHeight <= 0)
+        var videoWidth = playback?.VideoWidth ?? 0;
+        var videoHeight = playback?.VideoHeight ?? 0;
+        if (!ready || videoWidth <= 0 || videoHeight <= 0 || stageWidth <= 0 || stageHeight <= 0)
         {
             Ambient.Visibility = AmbientShade.Visibility = Visibility.Collapsed;
             return;
         }
 
-        var ratio = (double)Video.NaturalVideoWidth / Video.NaturalVideoHeight;
+        var ratio = (double)videoWidth / videoHeight;
         var frameWidth = Math.Min(stageWidth, stageHeight * ratio);
         var frameHeight = Math.Min(stageHeight, stageWidth / ratio);
         FrameSurface.Width = frameWidth;
@@ -593,7 +754,7 @@ public partial class MainWindow : Window
     }
 
     private void TogglePanel(object sender, RoutedEventArgs e) => SetSidebar(!sidebarOpen);
-    private void SetSidebar(bool open)
+    private void SetSidebar(bool open, bool animate = true)
     {
         if (sidebarOpen == open) return;
         sidebarOpen = open;
@@ -603,7 +764,12 @@ public partial class MainWindow : Window
         Sidebar.Visibility = Visibility.Visible;
         Sidebar.BeginAnimation(WidthProperty, null);
         Sidebar.Width = to;
-        var animation = new DoubleAnimation(from, to, SystemParameters.ClientAreaAnimation ? Transition : TimeSpan.Zero)
+        if (!animate || !SystemParameters.ClientAreaAnimation)
+        {
+            Sidebar.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            return;
+        }
+        var animation = new DoubleAnimation(from, to, Transition)
         {
             FillBehavior = FillBehavior.Stop,
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
@@ -955,30 +1121,12 @@ public partial class MainWindow : Window
         LoadSelection();
     }
 
-    private async Task StepFrame(int direction)
+    private void StepFrame(int direction)
     {
-        if (!ready || path is null || saving) return;
-        SetPlaying(false);
-        var at = Position;
-        frameWork?.Cancel();
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        frameWork = request;
-        try
-        {
-            if (frameIndex is null || frameIndex.IsFaulted) frameIndex = MediaFiles.Frames(path, lifetime.Token);
-            var frames = await frameIndex.WaitAsync(request.Token);
-            if (request.IsCancellationRequested) return;
-            var index = frames.BinarySearch(at);
-            var displayed = index >= 0 ? index : ~index - 1;
-            var target = displayed + direction;
-            if (target < 0 || target >= frames.Count) return;
-            var next = frames[target];
-            frameWork = null;
-            Seek(next);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception e) { Report(ErrorText(e)); }
-        finally { if (frameWork == request) frameWork = null; }
+        if (!ready || playback is null || saving) return;
+        if (playing) SetPlaying(false);
+        stepping = true;
+        playback.Step(direction);
     }
 
     private void SetStatus(string? text)
@@ -1012,10 +1160,8 @@ public partial class MainWindow : Window
         saving = true;
         ready = false;
         UpdateAmbient();
-        frameWork?.Cancel();
         HidePreview();
-        Video.Close();
-        Video.Source = null;
+        ClosePlayback();
         UpdateEditor();
         SetStatus("Сохраняем таймкоды в MP4…");
         try
@@ -1035,8 +1181,7 @@ public partial class MainWindow : Window
         {
             saving = false;
             UpdateEditor();
-            Video.Source = new Uri(path);
-            Video.Play();
+            if (!lifetime.IsCancellationRequested) StartPlayback(path);
         }
     }
 
@@ -1068,20 +1213,42 @@ public partial class MainWindow : Window
     private async void ClosingWindow(object? sender, CancelEventArgs e)
     {
         if (ignoreClose) return;
-        if (saving) { e.Cancel = true; return; }
-        if (!dirty) return;
-        var answer = AskToSave();
-        e.Cancel = answer != MessageBoxResult.No;
-        if (answer == MessageBoxResult.Yes)
+        if (saving || closingTransition) { e.Cancel = true; return; }
+        if (dirty)
         {
-            await Task.Yield();
-            if (await Save())
+            var answer = AskToSave();
+            if (answer != MessageBoxResult.No)
             {
-                if (settings.RememberPosition) MediaFiles.Remember(path!, pendingPosition);
-                ignoreClose = true;
-                Close();
+                e.Cancel = true;
+                if (answer != MessageBoxResult.Yes) return;
+
+                await Task.Yield();
+                if (await Save())
+                {
+                    if (settings.RememberPosition) MediaFiles.Remember(path!, pendingPosition);
+                    if (!BeginCloseAnimation()) FinishClosing();
+                }
+                return;
             }
         }
+
+        e.Cancel = BeginCloseAnimation();
+    }
+
+    private bool BeginCloseAnimation()
+    {
+        if (!SystemParameters.ClientAreaAnimation || !IsVisible || WindowState == WindowState.Minimized)
+            return false;
+
+        closingTransition = true;
+        Fade(this, 0, FinishClosing, TimeSpan.FromMilliseconds(150));
+        return true;
+    }
+
+    private void FinishClosing()
+    {
+        ignoreClose = true;
+        Close();
     }
 
     private void Minimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -1092,22 +1259,88 @@ public partial class MainWindow : Window
 
     private void Fullscreen()
     {
-        fullscreen = !fullscreen;
+        if (closingTransition) return;
+        var hwnd = new WindowInteropHelper(this).Handle;
         if (fullscreen)
         {
-            previousWindowState = WindowState;
-            Header.Visibility = Visibility.Collapsed;
-            SetSidebar(false);
-            if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
-            WindowState = WindowState.Maximized;
-        }
-        else
-        {
-            WindowState = WindowState.Normal;
+            fullscreen = false;
+            MoveWindowTo(hwnd, previousWindowState == WindowState.Maximized ? previousWindowBounds : previousVisibleBounds);
+            ResizeMode = previousResizeMode;
+            WindowChrome.SetWindowChrome(this, previousWindowChrome);
             WindowState = previousWindowState;
+            MarkFullscreen(hwnd, false);
             Header.Visibility = Visibility.Visible;
-            if (editing) SetSidebar(true);
+            SetSidebar(windowedSidebarOpen || editing, animate: false);
+            return;
         }
+
+        if (!TryGetMonitorBounds(hwnd, out var bounds) || !GetWindowRect(hwnd, out previousVisibleBounds)) return;
+        windowedSidebarOpen = sidebarOpen;
+        previousWindowState = WindowState;
+        WindowState = WindowState.Normal;
+        if (!GetWindowRect(hwnd, out previousWindowBounds))
+        {
+            WindowState = previousWindowState;
+            return;
+        }
+
+        previousWindowChrome = WindowChrome.GetWindowChrome(this);
+        previousResizeMode = ResizeMode;
+        WindowChrome.SetWindowChrome(this, null);
+        ResizeMode = ResizeMode.NoResize;
+        if (!MoveWindowTo(hwnd, bounds.Monitor))
+        {
+            ResizeMode = previousResizeMode;
+            WindowChrome.SetWindowChrome(this, previousWindowChrome);
+            WindowState = previousWindowState;
+            return;
+        }
+
+        fullscreen = true;
+        Header.Visibility = Visibility.Collapsed;
+        SetSidebar(false, animate: false);
+        MarkFullscreen(hwnd, true);
+    }
+
+    private static bool MoveWindowTo(nint hwnd, NativeRect rectangle)
+    {
+        const uint noZOrder = 0x0004, noActivate = 0x0010, frameChanged = 0x0020;
+        return SetWindowPos(hwnd, 0, rectangle.Left, rectangle.Top,
+            rectangle.Right - rectangle.Left, rectangle.Bottom - rectangle.Top,
+            noZOrder | noActivate | frameChanged);
+    }
+
+    private static void MarkFullscreen(nint hwnd, bool enabled)
+    {
+        try
+        {
+            var taskbar = (ITaskbarList2)(object)new TaskbarList();
+            try
+            {
+                taskbar.HrInit();
+                taskbar.MarkFullscreenWindow(hwnd, enabled);
+            }
+            finally { Marshal.ReleaseComObject(taskbar); }
+        }
+        catch (COMException e)
+        {
+            System.Diagnostics.Debug.WriteLine(e);
+        }
+    }
+
+    [ComImport, Guid("56FDF344-FD6D-11D0-958A-006097C9A090")]
+    private class TaskbarList { }
+
+    [ComImport, Guid("602D4995-B13A-429B-A66E-1935E44F4317"),
+     InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ITaskbarList2
+    {
+        void HrInit();
+        void AddTab(nint hwnd);
+        void DeleteTab(nint hwnd);
+        void ActivateTab(nint hwnd);
+        void SetActiveAlt(nint hwnd);
+        void MarkFullscreenWindow(nint hwnd, [MarshalAs(UnmanagedType.Bool)] bool fullscreen);
     }
 
     private nint HandleWindowMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
@@ -1156,11 +1389,9 @@ public partial class MainWindow : Window
 
     private void ConstrainMaximizedWindow(nint hwnd, nint lParam)
     {
-        var monitor = MonitorFromWindow(hwnd, 2);
-        var bounds = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        if (monitor == 0 || !GetMonitorInfo(monitor, ref bounds)) return;
+        if (!TryGetMonitorBounds(hwnd, out var bounds)) return;
         var limits = Marshal.PtrToStructure<MinMaxInfo>(lParam);
-        var area = fullscreen ? bounds.Monitor : bounds.Work;
+        var area = bounds.Work;
         limits.MaxPosition = new NativePoint { X = area.Left - bounds.Monitor.Left, Y = area.Top - bounds.Monitor.Top };
         limits.MaxSize = new NativePoint { X = area.Right - area.Left, Y = area.Bottom - area.Top };
         Marshal.StructureToPtr(limits, lParam, false);
@@ -1168,6 +1399,18 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern nint MonitorFromWindow(nint hwnd, uint flags);
+
+    private static bool TryGetMonitorBounds(nint hwnd, out MonitorInfo bounds)
+    {
+        const uint nearest = 2;
+        var monitor = MonitorFromWindow(hwnd, nearest);
+        bounds = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        return monitor != 0 && GetMonitorInfo(monitor, ref bounds);
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
 
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -1219,7 +1462,7 @@ public partial class MainWindow : Window
                     if (!ready || saving) return;
                     var direction = e.Key == Key.Left ? -1 : 1;
                     if (modifiers == ModifierKeys.None) Seek(Position + TimeSpan.FromSeconds(settings.SeekSeconds * direction));
-                    else await StepFrame(direction);
+                    else StepFrame(direction);
                     return;
                 case Key.Up:
                 case Key.Down:

@@ -3,14 +3,26 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LibMpvDirectory>artifacts/libmpv/v0.42.0</LibMpvDirectory>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Kadr</AssemblyName>
-    <Version>0.1.1</Version>
+    <Version>0.2.0</Version>
     <ApplicationIcon>Assets\Kadr.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\Kadr.ico"/>
+    <None Update="THIRD-PARTY-NOTICES.md" CopyToPublishDirectory="PreserveNewest"/>
     <None Update="Assets\Kadr.Video.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
   </ItemGroup>
+  <ItemGroup Condition="Exists('$(LibMpvDirectory)/libmpv-2.dll')">
+    <Content Include="$(LibMpvDirectory)/libmpv-2.dll;$(LibMpvDirectory)/LICENSE.LGPL"
+             Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"/>
+  </ItemGroup>
+  <Target Name="CheckLibMpvForPublish" BeforeTargets="PrepareForPublish"
+          Condition="!Exists('$(LibMpvDirectory)/libmpv-2.dll') Or !Exists('$(LibMpvDirectory)/LICENSE.LGPL')">
+    <Error Text="Run scripts/Get-LibMpv.ps1 before publishing Kadr for Windows x64."/>
+  </Target>
 </Project>

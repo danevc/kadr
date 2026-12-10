@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Kadr;
 
-internal sealed record PlayerSettings(bool RememberPosition = true, int SeekSeconds = 5)
+internal sealed record PlayerSettings(bool RememberPosition = true, int SeekSeconds = 5, bool StartMuted = false)
 {
     private static string SettingsPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kadr", "settings.json");
