@@ -7,16 +7,25 @@ namespace Kadr;
 
 internal sealed unsafe class MpvPlayback : IDisposable
 {
-    private readonly MpvNative.RenderUpdate onRenderUpdate;
+    private readonly MpvNative.RenderUpdate onRenderUpdate, onWakeup;
     private nint player, renderer;
     private int renderPending;
-    private void* pixels;
-    private int stride;
-    private WriteableBitmap? bitmap;
+    private int renderWidth, renderHeight;
+    private WriteableBitmap? bitmap, ambientFrame;
+    private const int AmbientWidth = 64, AmbientHeight = 36;
+    private readonly int[] ambientPixels = new int[AmbientWidth * AmbientHeight];
+    private readonly int[] ambientBlur = new int[AmbientWidth * AmbientHeight];
+    private bool ambientWasVisible;
+    public WriteableBitmap? AmbientFrame => ambientFrame;
 
-    public MpvPlayback()
+    public MpvPlayback(Action requestUpdate)
     {
-        onRenderUpdate = _ => Interlocked.Exchange(ref renderPending, 1);
+        onWakeup = _ => requestUpdate();
+        onRenderUpdate = _ =>
+        {
+            Interlocked.Exchange(ref renderPending, 1);
+            requestUpdate();
+        };
         player = MpvNative.mpv_create();
         if (player == 0) throw new InvalidOperationException("Не удалось создать проигрыватель libmpv.");
 
@@ -24,6 +33,8 @@ internal sealed unsafe class MpvPlayback : IDisposable
         {
             SetOption("config", "no");
             SetOption("vo", "libmpv");
+            // WPF needs CPU-accessible frames. Use GPU decoding with copy-back when supported.
+            SetOption("hwdec", "auto-copy");
             SetOption("keep-open", "yes");
             SetOption("pause", "yes");
             SetOption("audio-display", "no");
@@ -40,6 +51,7 @@ internal sealed unsafe class MpvPlayback : IDisposable
             nint context;
             Check(MpvNative.mpv_render_context_create(&context, player, parameters));
             renderer = context;
+            MpvNative.mpv_set_wakeup_callback(player, onWakeup, 0);
             MpvNative.mpv_render_context_set_update_callback(renderer, onRenderUpdate, 0);
         }
         catch
@@ -96,42 +108,98 @@ internal sealed unsafe class MpvPlayback : IDisposable
         }
     }
 
-    public WriteableBitmap? Render()
+    public void SetViewport(int sourceWidth, int sourceHeight, double pixelWidth, double pixelHeight)
     {
-        if (Interlocked.Exchange(ref renderPending, 0) == 0 ||
-            (MpvNative.mpv_render_context_update(renderer) & 1) == 0) return null;
+        // Round up to avoid reallocating the frame buffer on every pixel of a window resize.
+        const int sizeStep = 128;
+        var scale = Math.Min(1, Math.Max(pixelWidth / sourceWidth, pixelHeight / sourceHeight));
+        renderWidth = Math.Min(sourceWidth, Math.Max(1, (int)Math.Ceiling(sourceWidth * scale / sizeStep) * sizeStep));
+        renderHeight = Math.Max(1, (int)Math.Round((double)sourceHeight * renderWidth / sourceWidth));
+    }
 
-        var width = VideoWidth;
-        var height = VideoHeight;
+    public WriteableBitmap? Render(bool showAmbient)
+    {
+        var width = renderWidth;
+        var height = renderHeight;
         if (width <= 0 || height <= 0) return null;
 
-        // Keep the frame surface stable during window resizing.
-        if (bitmap?.PixelWidth != width || bitmap.PixelHeight != height)
+        var resized = bitmap?.PixelWidth != width || bitmap.PixelHeight != height;
+        var hasFrame = Interlocked.Exchange(ref renderPending, 0) != 0 &&
+            (MpvNative.mpv_render_context_update(renderer) & 1) != 0;
+        var ambientJustShown = showAmbient && !ambientWasVisible;
+        ambientWasVisible = showAmbient;
+        if (!resized && !hasFrame && !ambientJustShown) return null;
+
+        var target = resized
+            ? new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgr32, null)
+            : bitmap!;
+
+        // Bgr32 has the same byte layout as mpv's bgr0. Render directly into WPF's locked buffer.
+        target.Lock();
+        try
         {
-            NativeMemory.AlignedFree(pixels);
-            pixels = null;
-            stride = (width * 4 + 63) & ~63;
-            pixels = NativeMemory.AlignedAlloc((nuint)(stride * height), 64);
-            bitmap = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgr32, null);
+            int* size = stackalloc int[] { width, height };
+            byte* format = stackalloc byte[] { (byte)'b', (byte)'g', (byte)'r', (byte)'0', 0 };
+            nuint rowBytes = (nuint)target.BackBufferStride;
+            int blockForTargetTime = 0;
+            MpvNative.RenderParam* parameters = stackalloc MpvNative.RenderParam[]
+            {
+                new(12, &blockForTargetTime), // MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME
+                new(17, size),              // MPV_RENDER_PARAM_SW_SIZE
+                new(18, format),            // MPV_RENDER_PARAM_SW_FORMAT
+                new(19, &rowBytes),         // MPV_RENDER_PARAM_SW_STRIDE
+                new(20, (void*)target.BackBuffer), // MPV_RENDER_PARAM_SW_POINTER
+                default
+            };
+            if (MpvNative.mpv_render_context_render(renderer, parameters) < 0) return null;
+            if (showAmbient) UpdateAmbientFrame(target);
+            target.AddDirtyRect(new Int32Rect(0, 0, width, height));
+        }
+        finally
+        {
+            target.Unlock();
         }
 
-        int* size = stackalloc int[] { width, height };
-        byte* format = stackalloc byte[] { (byte)'b', (byte)'g', (byte)'r', (byte)'0', 0 };
-        nuint rowBytes = (nuint)stride;
-        int blockForTargetTime = 0;
-        MpvNative.RenderParam* parameters = stackalloc MpvNative.RenderParam[]
-        {
-            new(12, &blockForTargetTime), // MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME
-            new(17, size),              // MPV_RENDER_PARAM_SW_SIZE
-            new(18, format),            // MPV_RENDER_PARAM_SW_FORMAT
-            new(19, &rowBytes),         // MPV_RENDER_PARAM_SW_STRIDE
-            new(20, pixels),            // MPV_RENDER_PARAM_SW_POINTER
-            default
-        };
-        if (MpvNative.mpv_render_context_render(renderer, parameters) < 0) return null;
+        bitmap = target;
+        return target;
+    }
 
-        bitmap.WritePixels(new Int32Rect(0, 0, width, height), (nint)pixels, stride * height, stride);
-        return bitmap;
+    private void UpdateAmbientFrame(WriteableBitmap source)
+    {
+        for (var y = 0; y < AmbientHeight; y++)
+        {
+            var row = (int*)((byte*)source.BackBuffer + y * source.PixelHeight / AmbientHeight * source.BackBufferStride);
+            for (var x = 0; x < AmbientWidth; x++)
+                ambientPixels[y * AmbientWidth + x] = row[x * source.PixelWidth / AmbientWidth];
+        }
+
+        // Blur the small colour image before WPF stretches it into the margins.
+        for (var y = 0; y < AmbientHeight; y++)
+        for (var x = 0; x < AmbientWidth; x++)
+        {
+            var index = y * AmbientWidth + x;
+            ambientBlur[index] = BlendAmbient(ambientPixels[index - Math.Min(x, 3)], ambientPixels[index],
+                ambientPixels[index + Math.Min(AmbientWidth - 1 - x, 3)]);
+        }
+
+        for (var y = 0; y < AmbientHeight; y++)
+        for (var x = 0; x < AmbientWidth; x++)
+        {
+            var index = y * AmbientWidth + x;
+            ambientPixels[index] = BlendAmbient(ambientBlur[index - Math.Min(y, 2) * AmbientWidth], ambientBlur[index],
+                ambientBlur[index + Math.Min(AmbientHeight - 1 - y, 2) * AmbientWidth]);
+        }
+
+        ambientFrame ??= new WriteableBitmap(AmbientWidth, AmbientHeight, 96, 96, PixelFormats.Bgr32, null);
+        ambientFrame.WritePixels(new Int32Rect(0, 0, AmbientWidth, AmbientHeight), ambientPixels, AmbientWidth * sizeof(int), 0);
+    }
+
+    private static int BlendAmbient(int first, int center, int last)
+    {
+        const int redBlue = 0x00ff00ff, green = 0x0000ff00;
+        var rb = (((first & redBlue) + 2 * (center & redBlue) + (last & redBlue)) >> 2) & redBlue;
+        var g = (((first & green) + 2 * (center & green) + (last & green)) >> 2) & green;
+        return rb | g;
     }
 
     private double Number(string name)
@@ -186,7 +254,5 @@ internal sealed unsafe class MpvPlayback : IDisposable
             MpvNative.mpv_terminate_destroy(player);
             player = 0;
         }
-        NativeMemory.AlignedFree(pixels);
-        pixels = null;
     }
 }

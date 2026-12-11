@@ -1,7 +1,7 @@
 <Window x:Class="Kadr.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="Кадр" Icon="Assets/Kadr.ico" Width="1190" Height="750" MinWidth="870" MinHeight="525"
-        WindowStyle="None" AllowsTransparency="True" ResizeMode="CanResize" Background="#111018"
+        WindowStyle="None" ResizeMode="CanResize" Background="#111018"
         Foreground="{StaticResource Ink}" FontFamily="{StaticResource BodyTypeface}" FontSize="13" UseLayoutRounding="True"
         AllowDrop="True" Drop="DropFiles" PreviewKeyDown="KeyPressed" Closing="ClosingWindow">
   <shell:WindowChrome.WindowChrome>
@@ -43,7 +43,7 @@
       <Setter Property="Tag" Value="{StaticResource ChromeHover}"/>
     </Style>
   </Window.Resources>
-  <DockPanel LastChildFill="True">
+  <DockPanel x:Name="PlayerSurface" LastChildFill="True">
     <Border x:Name="Header" DockPanel.Dock="Top" Background="#17151F" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
       <Grid Height="44" Margin="16,0,8,0">
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -91,20 +91,14 @@
         <Grid Background="Transparent" ClipToBounds="True" MouseLeftButtonDown="VideoClicked">
           <Canvas x:Name="Ambient" Visibility="Collapsed" Opacity=".56" IsHitTestVisible="False"
                   RenderOptions.BitmapScalingMode="LowQuality">
-            <Canvas.CacheMode>
-              <BitmapCache x:Name="AmbientCache" RenderAtScale=".4"/>
-            </Canvas.CacheMode>
-            <Canvas.Effect>
-              <BlurEffect Radius="96" RenderingBias="Performance"/>
-            </Canvas.Effect>
             <Rectangle x:Name="AmbientLeading">
               <Rectangle.Fill>
-                <VisualBrush x:Name="LeadingBrush" Visual="{Binding ElementName=FrameSurface}" Stretch="Fill"/>
+                <ImageBrush x:Name="LeadingBrush" Stretch="Fill"/>
               </Rectangle.Fill>
             </Rectangle>
             <Rectangle x:Name="AmbientTrailing">
               <Rectangle.Fill>
-                <VisualBrush x:Name="TrailingBrush" Visual="{Binding ElementName=FrameSurface}" Stretch="Fill"/>
+                <ImageBrush x:Name="TrailingBrush" Stretch="Fill"/>
               </Rectangle.Fill>
             </Rectangle>
           </Canvas>

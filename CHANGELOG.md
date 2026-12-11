@@ -1,5 +1,12 @@
 # Что нового
 
+## [0.2.1](https://github.com/danevc/kadr/releases/tag/v0.2.1)
+
+- Аппаратное декодирование через libmpv с автоматическим переходом на программное декодирование.
+- Вывод кадров по сигналу libmpv прямо в буфер WPF. В оконном режиме размер буфера учитывает область просмотра.
+- Свечение обновляется на каждом кадре. Размытие рассчитывается по уменьшенному изображению, что снижает нагрузку на 3D.
+- Настройка «Свечение вокруг видео» применяется сразу и сохраняется между запусками.
+
 ## [0.2.0](https://github.com/danevc/kadr/releases/tag/v0.2.0)
 
 - Встроенный libmpv для воспроизведения, точной перемотки и покадрового шага. Поддерживаются MP4 со звуком PCM, включая дорожки с тегом ipcm.
@@ -26,6 +33,13 @@
 - Тёмный интерфейс с анимациями, подсветкой вокруг видео и системными медиаклавишами.
 
 ## English
+
+### [0.2.1](https://github.com/danevc/kadr/releases/tag/v0.2.1)
+
+- Hardware decoding through libmpv with automatic software fallback.
+- Frame-driven rendering directly into the WPF buffer, sized to the viewport in windowed mode.
+- Ambient glow updates every frame and blurs a small image to reduce 3D load.
+- The ambient glow setting takes effect immediately and persists between launches.
 
 ### [0.2.0](https://github.com/danevc/kadr/releases/tag/v0.2.0)
 

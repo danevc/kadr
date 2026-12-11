@@ -5,6 +5,8 @@ namespace Kadr;
 
 internal sealed record PlayerSettings(bool RememberPosition = true, int SeekSeconds = 5, bool StartMuted = false)
 {
+    public bool ShowAmbientGlow { get; init; } = true;
+
     private static string SettingsPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kadr", "settings.json");
 

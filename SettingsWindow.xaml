@@ -10,6 +10,8 @@
     <TextBlock Text="Если выключено, видео открывается с начала." Foreground="{StaticResource Muted}" Margin="19,0,0,17"/>
     <CheckBox x:Name="StartMuted" Content="Открывать видео без звука" Margin="0,0,0,17"
               Foreground="{StaticResource Ink}"/>
+    <CheckBox x:Name="ShowAmbientGlow" Content="Свечение вокруг видео" Margin="0,0,0,17"
+              Foreground="{StaticResource Ink}"/>
     <TextBlock Text="Шаг перемотки стрелками ← и →" FontWeight="SemiBold"/>
     <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
       <RadioButton x:Name="SeekOne" GroupName="Seek" Content="1 секунда" Foreground="{StaticResource Ink}" Margin="0,0,18,0"/>

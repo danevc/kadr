@@ -63,6 +63,9 @@ internal static unsafe class MpvNative
     internal static extern int mpv_command_async(nint player, ulong reply, nint* arguments);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void mpv_set_wakeup_callback(nint player, RenderUpdate callback, nint context);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Event* mpv_wait_event(nint player, double timeout);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]

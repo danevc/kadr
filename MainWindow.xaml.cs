@@ -61,20 +61,22 @@ public partial class MainWindow : Window
     private bool windowedSidebarOpen;
     private WindowChrome? previousWindowChrome;
     private ResizeMode previousResizeMode;
-    private bool fullscreen, interactiveResize, resizingFromTop;
+    private bool fullscreen, interactiveResize;
     private bool volumeRevealed, closingTransition;
     private Chapter? deleted;
     private int previewKey = -1;
+    private long displayedSecond = -1;
 
     public MainWindow(string? initialPath = null)
     {
         InitializeComponent();
-        Activated += (_, _) => settings = PlayerSettings.Load();
+        Activated += (_, _) => ApplySettings(PlayerSettings.Load());
+        DpiChanged += (_, _) => UpdateAmbient();
         SourceInitialized += (_, _) => ((HwndSource)PresentationSource.FromVisual(this)).AddHook(HandleWindowMessage);
-        if (SystemParameters.ClientAreaAnimation) Opacity = 0;
+        if (SystemParameters.ClientAreaAnimation) PlayerSurface.Opacity = 0;
         ContentRendered += (_, _) =>
         {
-            if (!closingTransition && Opacity < 1) Fade(this, 1);
+            if (!closingTransition && PlayerSurface.Opacity < 1) Fade(PlayerSurface, 1);
         };
         timer.Tick += (_, _) => OnTimer();
         timer.Start();
@@ -83,13 +85,11 @@ public partial class MainWindow : Window
             videoClickTimer.Stop();
             TogglePlay();
         };
-        CompositionTarget.Rendering += RenderVideo;
         if (initialPath is not null) Loaded += (_, _) => Open(initialPath);
         Closed += (_, _) =>
         {
             timer.Stop();
             videoClickTimer.Stop();
-            CompositionTarget.Rendering -= RenderVideo;
             lifetime.Cancel();
             if (transport is not null)
             {
@@ -105,7 +105,14 @@ public partial class MainWindow : Window
     private void OpenSettings(object sender, RoutedEventArgs e)
     {
         var dialog = new SettingsWindow(this, settings);
-        if (dialog.ShowDialog() == true) settings = dialog.Settings;
+        if (dialog.ShowDialog() == true) ApplySettings(dialog.Settings);
+    }
+
+    private void ApplySettings(PlayerSettings updated)
+    {
+        var glowChanged = settings.ShowAmbientGlow != updated.ShowAmbientGlow;
+        settings = updated;
+        if (glowChanged) UpdateAmbient();
     }
 
     private void OpenFile(object sender, RoutedEventArgs e)
@@ -157,7 +164,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            playback = new MpvPlayback();
+            playback = new MpvPlayback(QueueVideoUpdate);
             playback.SetVolume(Volume.Value);
             playback.Mute(muted);
             playback.SetSpeed(playbackSpeed);
@@ -178,13 +185,26 @@ public partial class MainWindow : Window
         playback = null;
         stepping = false;
         Video.Source = null;
+        LeadingBrush.ImageSource = TrailingBrush.ImageSource = null;
     }
 
-    private void RenderVideo(object? sender, EventArgs e)
+    private int videoUpdateQueued;
+
+    // libmpv calls from worker threads. Keep at most one update waiting on the UI thread.
+    private void QueueVideoUpdate()
     {
+        if (Interlocked.Exchange(ref videoUpdateQueued, 1) == 0)
+            Dispatcher.InvokeAsync(RenderVideo, DispatcherPriority.Render);
+    }
+
+    private void RenderVideo()
+    {
+        Interlocked.Exchange(ref videoUpdateQueued, 0);
         playback?.ReadEvents(MediaOpened, UpdateAmbient, UpdateFrameStepPosition, MediaFailed);
-        if (!ready || playback?.Render() is not { } frame) return;
+        if (!ready || playback?.Render(Ambient.Visibility == Visibility.Visible) is not { } frame) return;
         if (Video.Source != frame) Video.Source = frame;
+        if (LeadingBrush.ImageSource != playback.AmbientFrame)
+            LeadingBrush.ImageSource = TrailingBrush.ImageSource = playback.AmbientFrame;
         UpdateFrameStepPosition();
     }
 
@@ -461,8 +481,15 @@ public partial class MainWindow : Window
     {
         if (!ready) return;
         var position = scrubPosition ?? Position;
-        ElapsedTime.Text = Stamp(position);
-        UpdateTimelineProgress(position);
+        if (Controls.Visibility == Visibility.Visible)
+        {
+            if (displayedSecond != (long)position.TotalSeconds)
+            {
+                displayedSecond = (long)position.TotalSeconds;
+                ElapsedTime.Text = Stamp(position);
+            }
+            UpdateTimelineProgress(position);
+        }
         var current = chapters.LastOrDefault(c => c.Start <= position);
         if (current != active)
         {
@@ -485,6 +512,7 @@ public partial class MainWindow : Window
         if (Controls.Visibility != Visibility.Visible) Controls.Opacity = 0;
         Controls.Visibility = Visibility.Visible;
         Controls.IsHitTestVisible = true;
+        Tick();
         Fade(Controls, 1);
     }
 
@@ -535,6 +563,15 @@ public partial class MainWindow : Window
         var frameHeight = Math.Min(stageHeight, stageWidth / ratio);
         FrameSurface.Width = frameWidth;
         FrameSurface.Height = frameHeight;
+        var dpi = VisualTreeHelper.GetDpi(Stage);
+        playback?.SetViewport(videoWidth, videoHeight, frameWidth * dpi.DpiScaleX, frameHeight * dpi.DpiScaleY);
+        QueueVideoUpdate();
+        if (!settings.ShowAmbientGlow)
+        {
+            Ambient.Visibility = AmbientShade.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         var horizontalGap = (stageWidth - frameWidth) / 2;
         var verticalGap = (stageHeight - frameHeight) / 2;
         var letterboxed = verticalGap > 1;
@@ -1241,7 +1278,7 @@ public partial class MainWindow : Window
             return false;
 
         closingTransition = true;
-        Fade(this, 0, FinishClosing, TimeSpan.FromMilliseconds(150));
+        Fade(PlayerSurface, 0, FinishClosing, TimeSpan.FromMilliseconds(150));
         return true;
     }
 
@@ -1359,11 +1396,6 @@ public partial class MainWindow : Window
                 break;
             case exitSizeMove:
                 interactiveResize = false;
-                if (resizingFromTop)
-                {
-                    AmbientCache.RenderAtScale = .4;
-                    resizingFromTop = false;
-                }
                 break;
             case getMinMaxInfo:
                 ConstrainMaximizedWindow(hwnd, lParam);
@@ -1382,9 +1414,6 @@ public partial class MainWindow : Window
         // The top edge moves the window origin as it resizes. Avoid copying pixels from the old origin.
         proposed.Flags |= noCopyBits;
         Marshal.StructureToPtr(proposed, position, false);
-        if (resizingFromTop) return;
-        resizingFromTop = true;
-        AmbientCache.RenderAtScale = .25;
     }
 
     private void ConstrainMaximizedWindow(nint hwnd, nint lParam)
