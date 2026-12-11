@@ -1,5 +1,13 @@
 # Что нового
 
+## [0.3.0](https://github.com/danevc/kadr/releases/tag/v0.3.0)
+
+- Запись глав в MOV, MKV, WebM, M4V, WMV и ASF в дополнение к MP4, без перекодирования видео и звука.
+- Редактирование названия и времени прямо в списке. Значок часов подставляет текущую позицию, а запись в файл требует подтверждения.
+- Текущая глава рядом со временем воспроизведения открывает боковую панель.
+- Русский и английский интерфейс, анимированные переключатели в настройках и ползунок шага перемотки от 1 до 60 секунд.
+- Стеклянная иконка, обновлённые окна импорта и подтверждения, первый доступный кадр при открытии видео.
+
 ## [0.2.1](https://github.com/danevc/kadr/releases/tag/v0.2.1)
 
 - Аппаратное декодирование через libmpv с автоматическим переходом на программное декодирование.
@@ -33,6 +41,14 @@
 - Тёмный интерфейс с анимациями, подсветкой вокруг видео и системными медиаклавишами.
 
 ## English
+
+### [0.3.0](https://github.com/danevc/kadr/releases/tag/v0.3.0)
+
+- Write chapters into MOV, MKV, WebM, M4V, WMV, and ASF in addition to MP4, without re-encoding video or audio.
+- Edit chapter names and times directly in the list. The clock button uses the current playback position, and writing to the file requires confirmation.
+- Open the sidebar by clicking the current chapter next to the playback time.
+- Russian and English UI, animated settings toggles, and a seek interval slider from 1 to 60 seconds.
+- New glass icon, restyled import and confirmation dialogs, and the first available frame when opening a video.
 
 ### [0.2.1](https://github.com/danevc/kadr/releases/tag/v0.2.1)
 

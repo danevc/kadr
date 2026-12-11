@@ -27,7 +27,7 @@ internal sealed unsafe class MpvPlayback : IDisposable
             requestUpdate();
         };
         player = MpvNative.mpv_create();
-        if (player == 0) throw new InvalidOperationException("Не удалось создать проигрыватель libmpv.");
+        if (player == 0) throw new InvalidOperationException(UiText.Get("Не удалось создать проигрыватель libmpv.", "Could not create the libmpv player."));
 
         try
         {

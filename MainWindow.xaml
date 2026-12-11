@@ -1,6 +1,6 @@
 <Window x:Class="Kadr.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="Кадр" Icon="Assets/Kadr.ico" Width="1190" Height="750" MinWidth="870" MinHeight="525"
+        Title="{DynamicResource AppName}" Icon="Assets/Kadr.ico" Width="1190" Height="750" MinWidth="870" MinHeight="525"
         WindowStyle="None" ResizeMode="CanResize" Background="#111018"
         Foreground="{StaticResource Ink}" FontFamily="{StaticResource BodyTypeface}" FontSize="13" UseLayoutRounding="True"
         AllowDrop="True" Drop="DropFiles" PreviewKeyDown="KeyPressed" Closing="ClosingWindow">
@@ -8,6 +8,7 @@
     <shell:WindowChrome CaptionHeight="44" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0"/>
   </shell:WindowChrome.WindowChrome>
   <Window.Resources>
+    <SolidColorBrush x:Key="StageBackground" Color="#09090D"/>
     <Style x:Key="IconButton" TargetType="Button">
       <Setter Property="Foreground" Value="{StaticResource Ink}"/>
       <Setter Property="Background" Value="Transparent"/>
@@ -37,6 +38,30 @@
     <SolidColorBrush x:Key="ChromeHover" Color="#33303F"/>
     <SolidColorBrush x:Key="CloseHover" Color="#AB2C49"/>
     <SolidColorBrush x:Key="PlayHover" Color="#26FFFFFF"/>
+    <Style x:Key="ChapterRowButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid>
+              <Border Background="{TemplateBinding Background}" CornerRadius="8"/>
+              <Border x:Name="Hover" Background="#16FFFFFF" CornerRadius="8"
+                      Visibility="Collapsed" IsHitTestVisible="False"/>
+              <ContentPresenter Margin="{TemplateBinding Padding}"
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Hover" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Hover" Property="Opacity" Value=".6"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style x:Key="CaptionButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
       <Setter Property="Width" Value="46"/>
       <Setter Property="Height" Value="30"/>
@@ -48,23 +73,21 @@
       <Grid Height="44" Margin="16,0,8,0">
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-          <Border Width="24" Height="24" CornerRadius="6" Background="{StaticResource Accent}">
-            <Path Data="M 0,0 L 9,5.5 L 0,11 Z" Fill="#221536" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="2,0,0,0"/>
-          </Border>
-          <TextBlock Text="Кадр" FontFamily="{StaticResource DisplayTypeface}" FontSize="18" FontWeight="SemiBold"
+          <Image Source="Assets/Kadr.Glass.png" Width="24" Height="24" VerticalAlignment="Center"/>
+          <TextBlock Text="{DynamicResource AppName}" FontFamily="{StaticResource DisplayTypeface}" FontSize="18" FontWeight="SemiBold"
                      Margin="9,0,0,0" VerticalAlignment="Center"/>
           <Button Width="32" Height="29" Margin="10,0,0,0" Click="OpenSettings" shell:WindowChrome.IsHitTestVisibleInChrome="True"
                   Style="{StaticResource IconButton}" Tag="{StaticResource ChromeHover}"
-                  ToolTip="Настройки" AutomationProperties.Name="Настройки">
+                  ToolTip="{DynamicResource Settings}" AutomationProperties.Name="{DynamicResource Settings}">
             <Path Data="M 1,4 H 15 M 1,12 H 15 M 5,2 V 6 M 11,10 V 14" Width="16" Height="16"
                   Stroke="{StaticResource Ink}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
           </Button>
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" shell:WindowChrome.IsHitTestVisibleInChrome="True">
-          <Button Style="{StaticResource CaptionButton}" Click="Minimize" ToolTip="Свернуть" AutomationProperties.Name="Свернуть">
+          <Button Style="{StaticResource CaptionButton}" Click="Minimize" ToolTip="{DynamicResource Minimize}" AutomationProperties.Name="{DynamicResource Minimize}">
             <Path Data="M 1,7 H 13 V 8 H 1 Z" Width="14" Height="14" Fill="{StaticResource Ink}" SnapsToDevicePixels="True"/>
           </Button>
-          <Button Style="{StaticResource CaptionButton}" Click="Maximize" ToolTip="Развернуть или восстановить" AutomationProperties.Name="Развернуть или восстановить">
+          <Button Style="{StaticResource CaptionButton}" Click="Maximize" ToolTip="{DynamicResource MaximizeOrRestore}" AutomationProperties.Name="{DynamicResource MaximizeOrRestore}">
             <Path Width="14" Height="14" Fill="{StaticResource Ink}" SnapsToDevicePixels="True">
               <Path.Style>
                 <Style TargetType="Path">
@@ -78,7 +101,7 @@
               </Path.Style>
             </Path>
           </Button>
-          <Button Style="{StaticResource CaptionButton}" Tag="{StaticResource CloseHover}" Click="CloseWindow" ToolTip="Закрыть" AutomationProperties.Name="Закрыть">
+          <Button Style="{StaticResource CaptionButton}" Tag="{StaticResource CloseHover}" Click="CloseWindow" ToolTip="{DynamicResource Close}" AutomationProperties.Name="{DynamicResource Close}">
             <Path Data="M 2,1 L 7,6 L 12,1 L 13,2 L 8,7 L 13,12 L 12,13 L 7,8 L 2,13 L 1,12 L 6,7 L 1,2 Z"
                   Width="14" Height="14" Fill="{StaticResource Ink}" SnapsToDevicePixels="True"/>
           </Button>
@@ -87,7 +110,7 @@
     </Border>
     <Grid x:Name="Workspace" SizeChanged="WorkspaceResized">
       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-      <Grid x:Name="Stage" Background="#09090D" MouseMove="StageMoved" MouseLeave="StageLeft" SizeChanged="StageResized">
+      <Grid x:Name="Stage" Background="{StaticResource StageBackground}" MouseMove="StageMoved" MouseLeave="StageLeft" SizeChanged="StageResized">
         <Grid Background="Transparent" ClipToBounds="True" MouseLeftButtonDown="VideoClicked">
           <Canvas x:Name="Ambient" Visibility="Collapsed" Opacity=".56" IsHitTestVisible="False"
                   RenderOptions.BitmapScalingMode="LowQuality">
@@ -123,22 +146,16 @@
             </RadialGradientBrush>
           </Border.Background>
           <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="22">
-            <Grid Width="106" Height="106" HorizontalAlignment="Center">
-              <Ellipse Stroke="#49385C" StrokeThickness="1"/>
-              <Ellipse Stroke="#57446E" StrokeThickness="1" Margin="10"/>
-              <Border Margin="25" Background="{StaticResource Accent}" CornerRadius="17">
-                <Path Data="M 0 0 L 19 11 L 0 22 Z" Fill="#1B102C" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,0,0,0"/>
-              </Border>
-            </Grid>
-            <TextBlock Text="Откройте видео" FontFamily="{StaticResource DisplayTypeface}" FontSize="36" FontWeight="SemiBold"
+            <Image Source="Assets/Kadr.Glass.png" Width="106" Height="106" HorizontalAlignment="Center"/>
+            <TextBlock Text="{DynamicResource OpenAVideo}" FontFamily="{StaticResource DisplayTypeface}" FontSize="36" FontWeight="SemiBold"
                        HorizontalAlignment="Center" Margin="0,17,0,6"/>
-            <TextBlock Text="Перетащите файл сюда или выберите его на диске" Foreground="{StaticResource Muted}" FontSize="14" TextWrapping="Wrap" TextAlignment="Center"/>
-            <Button Content="Выбрать файл" Style="{StaticResource Primary}" Click="OpenFile"
+            <TextBlock Text="{DynamicResource DropAFileHereOrChooseOneFromDisk}" Foreground="{StaticResource Muted}" FontSize="14" TextWrapping="Wrap" TextAlignment="Center"/>
+            <Button Content="{DynamicResource ChooseFile}" Style="{StaticResource Primary}" Click="OpenFile"
                     Padding="21,11" HorizontalAlignment="Center" Margin="0,23,0,12"/>
-            <TextBlock Text="MP4  /  MOV  /  WMV" Foreground="{StaticResource Muted}" FontSize="11" HorizontalAlignment="Center"/>
+            <TextBlock Text="MP4  /  M4V  /  MOV  /  MKV  /  WebM  /  WMV  /  ASF" Foreground="{StaticResource Muted}" FontSize="11" HorizontalAlignment="Center"/>
           </StackPanel>
         </Border>
-        <Border x:Name="Controls" VerticalAlignment="Bottom" Padding="19,24,19,14" Visibility="Collapsed">
+        <Border x:Name="Controls" VerticalAlignment="Bottom" Padding="19,24,19,0" Visibility="Collapsed">
           <Border.Background>
             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
               <GradientStop Color="#00100D18"/><GradientStop Color="#90100D18" Offset=".45"/><GradientStop Color="#BF100D18" Offset="1"/>
@@ -148,12 +165,13 @@
             <Canvas x:Name="Timeline" Height="22" Background="Transparent" Cursor="Hand"
                     SizeChanged="TimelineResized" MouseMove="TimelineMoved" MouseLeave="TimelineLeft"
                     MouseLeftButtonDown="TimelinePressed" MouseLeftButtonUp="TimelineReleased" LostMouseCapture="TimelineCaptureLost"/>
-            <Grid Margin="0,5,0,0">
+            <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Orientation="Horizontal">
+              <DockPanel>
+              <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,5,0,14">
                 <Button x:Name="PlayButton" Width="32" Height="32" Click="PlayClicked" Style="{StaticResource IconButton}" Tag="{StaticResource PlayHover}"
-                        ToolTip="Воспроизведение / пауза (Пробел)" AutomationProperties.Name="Воспроизведение">
-                  <Path x:Name="PlayGlyph" Data="M 4,2 L 16,9 L 4,16 Z" Width="18" Height="18" Fill="White"
+                        ToolTip="{DynamicResource PlayPauseSpace}" AutomationProperties.Name="{DynamicResource PlaybackLabel}">
+                  <Path x:Name="PlayGlyph" Data="M 4,3.4 Q 4,1.9 5.3,2.7 L 15.1,8.2 Q 16.4,9 15.1,9.8 L 5.3,15.3 Q 4,16.1 4,14.6 Z" Width="18" Height="18" Fill="White"
                         RenderTransformOrigin=".5,.5">
                     <Path.RenderTransform><ScaleTransform x:Name="PlayGlyphScale"/></Path.RenderTransform>
                   </Path>
@@ -161,7 +179,7 @@
                 <StackPanel x:Name="VolumeControls" Orientation="Horizontal" Background="Transparent" Margin="8,0,0,0" MouseEnter="VolumeHoverChanged" MouseLeave="VolumeHoverChanged">
                   <Button x:Name="MuteButton" Width="32" Height="32" Click="ToggleMute"
                           Style="{StaticResource IconButton}" Tag="{StaticResource PlayHover}"
-                          ToolTip="Выключить звук" AutomationProperties.Name="Выключить звук">
+                          ToolTip="{DynamicResource Mute}" AutomationProperties.Name="{DynamicResource Mute}">
                     <Grid Width="16" Height="16">
                       <Path Data="M 1 6 L 4 6 L 8 2 L 8 14 L 4 10 L 1 10 Z"
                             Stroke="{StaticResource Ink}" StrokeThickness="1.25"/>
@@ -173,8 +191,8 @@
                   </Button>
                   <Canvas x:Name="VolumeReveal" Width="0" Opacity="0" ClipToBounds="True" Height="32" Visibility="Collapsed">
                     <Slider x:Name="Volume" Style="{StaticResource VolumeSlider}" Minimum="0" Maximum="1" Value=".7"
-                            SmallChange=".05" Width="112" Height="32" ValueChanged="VolumeChanged"
-                            AutomationProperties.Name="Громкость" ToolTip="Громкость (↑ / ↓)"
+                            SmallChange=".05" Width="75" Height="32" ValueChanged="VolumeChanged"
+                            AutomationProperties.Name="{DynamicResource Volume}" ToolTip="{DynamicResource VolumeKeys}"
                             PreviewMouseLeftButtonDown="VolumePressed" PreviewMouseMove="VolumeMoved"
                             PreviewMouseLeftButtonUp="VolumeReleased" LostMouseCapture="VolumeHoverChanged"/>
                   </Canvas>
@@ -183,20 +201,44 @@
                   <Run x:Name="ElapsedTime" Foreground="{StaticResource TimePrimary}"/><Run Text="  /  "/><Run x:Name="TotalTime"/>
                 </TextBlock>
               </StackPanel>
-              <StackPanel Grid.Column="1" Orientation="Horizontal">
-                <Button x:Name="SpeedButton" Content="1×" Click="SpeedClicked" ToolTip="Скорость воспроизведения"/>
+                <Button x:Name="PanelButton" Click="TogglePanel" ToolTip="{DynamicResource ShowOrHideChapters}"
+                        Margin="20,0,8,0" Padding="0,5,0,14" HorizontalAlignment="Left" VerticalAlignment="Stretch" Foreground="{StaticResource TimePrimary}"
+                        Cursor="Hand" FocusVisualStyle="{x:Null}">
+                  <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                      <Border Background="Transparent">
+                        <ContentPresenter x:Name="Label" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                          <Setter TargetName="Label" Property="Opacity" Value=".68"/>
+                        </Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Button.Template>
+                  <DockPanel>
+                    <Path x:Name="ChapterArrow" DockPanel.Dock="Right" Data="M 1,1 L 5,5 L 1,9"
+                          Width="6" Height="10" VerticalAlignment="Center" Margin="6,0,0,0"
+                          Stroke="{StaticResource TimePrimary}" StrokeThickness="1.25" StrokeLineJoin="Round"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                    <TextBlock x:Name="CurrentChapterLabel" Text="{DynamicResource Chapters}" TextTrimming="CharacterEllipsis"
+                               MaxWidth="225" Foreground="{StaticResource TimePrimary}"/>
+                  </DockPanel>
+                </Button>
+              </DockPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,5,0,14">
+                <Button x:Name="SpeedButton" Content="1×" Click="SpeedClicked" ToolTip="{DynamicResource PlaybackSpeed}"/>
                 <Primitives:Popup x:Name="SpeedMenu" xmlns:Primitives="clr-namespace:System.Windows.Controls.Primitives;assembly=PresentationFramework"
                                   PlacementTarget="{Binding ElementName=SpeedButton}" Placement="Top" VerticalOffset="-7"
                                   AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade" Closed="SpeedClosed">
                   <Border Background="#F2221D2D" BorderBrush="#604A73" BorderThickness="1" CornerRadius="12" Padding="7">
                     <StackPanel Width="152">
-                      <TextBlock Text="Скорость" Margin="9,4,0,5" Foreground="{StaticResource Muted}"/>
+                      <TextBlock Text="{DynamicResource Speed}" Margin="9,4,0,5" Foreground="{StaticResource Muted}"/>
                       <StackPanel x:Name="SpeedOptions"/>
                     </StackPanel>
                   </Border>
                 </Primitives:Popup>
-                <Button x:Name="PanelButton" Content="Таймкоды" Click="TogglePanel" Margin="5,0" ToolTip="Показать или скрыть таймкоды"/>
-                <Button Content="⛶" Click="FullscreenClicked" ToolTip="Полный экран (F11)" AutomationProperties.Name="Полный экран"/>
+                <Button Content="⛶" Click="FullscreenClicked" ToolTip="{DynamicResource FullScreenF11}" AutomationProperties.Name="{DynamicResource FullScreen}"/>
               </StackPanel>
             </Grid>
           </StackPanel>
@@ -214,57 +256,52 @@
               BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0" Background="#17151F">
         <Grid>
         <DockPanel>
-          <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="17,15">
+          <Border DockPanel.Dock="Top" Background="{StaticResource PanelHeaderGradient}"
+                  BorderBrush="#46385B" BorderThickness="1" CornerRadius="12" Margin="10,10,10,0" Padding="12,11">
             <StackPanel>
               <DockPanel>
-                <Button DockPanel.Dock="Right" Click="TogglePanel" Style="{StaticResource IconButton}" Tag="{StaticResource ChromeHover}"
-                        Width="34" Height="30" ToolTip="Свернуть панель" AutomationProperties.Name="Свернуть панель таймкодов">
+                <Button x:Name="HideChapterPanelButton" DockPanel.Dock="Right" Click="TogglePanel" Style="{StaticResource IconButton}" Tag="{StaticResource ChromeHover}"
+                        Width="34" Height="30" ToolTip="{DynamicResource HidePanel}" AutomationProperties.Name="{DynamicResource HideChapterPanel}">
                   <Path Data="M 4,3 L 10,8 L 4,13" Width="16" Height="16" Stroke="{StaticResource Ink}" StrokeThickness="1.8"
                         StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
                 </Button>
-                <TextBlock x:Name="PanelTitle" Text="Таймкоды" FontFamily="{StaticResource DisplayTypeface}" FontSize="21"
+                <Button x:Name="EditButton" IsEnabled="False" DockPanel.Dock="Right" Width="34" Height="30" Click="EnterEditor"
+                        Style="{StaticResource IconButton}" Tag="{StaticResource ChromeHover}"
+                        AutomationProperties.Name="{DynamicResource EditChapters}" ToolTip="{DynamicResource EditChapters}">
+                  <Path Data="M 3,13 L 4,9 L 11,2 Q 12,1 13,2 L 14,3 Q 15,4 14,5 L 7,12 Z M 10,3 L 13,6"
+                        Width="16" Height="16" Stroke="{StaticResource Ink}" StrokeThickness="1.4"
+                        StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                </Button>
+                <Button x:Name="CloseEditorButton" DockPanel.Dock="Right" Width="34" Height="30" Click="Done"
+                        Style="{StaticResource IconButton}" Tag="{StaticResource ChromeHover}" Visibility="Collapsed"
+                        AutomationProperties.Name="{DynamicResource CloseChapterEditor}" ToolTip="{DynamicResource CloseChapterEditor}">
+                  <Path Data="M 3,3 L 13,13 M 13,3 L 3,13" Width="16" Height="16" Stroke="White" StrokeThickness="1.6"
+                        StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                </Button>
+                <TextBlock x:Name="PanelTitle" Text="{DynamicResource Chapters}" FontFamily="{StaticResource DisplayTypeface}" FontSize="21"
                            FontWeight="SemiBold" VerticalAlignment="Center"/>
               </DockPanel>
-              <Button x:Name="EditButton" Content="Редактировать таймкоды" Click="EnterEditor" HorizontalAlignment="Left" Margin="0,10,0,0"/>
             </StackPanel>
           </Border>
           <StackPanel DockPanel.Dock="Bottom" Margin="17,12,17,16">
             <StackPanel x:Name="EditorTools" Visibility="Collapsed">
               <DockPanel Margin="0,0,0,8">
                 <Button DockPanel.Dock="Right" Width="36" Margin="6,0,0,0" Click="CopyChapters"
-                        ToolTip="Скопировать таймкоды" AutomationProperties.Name="Скопировать таймкоды"
+                        ToolTip="{DynamicResource CopyChapters}" AutomationProperties.Name="{DynamicResource CopyChapters}"
                         Style="{StaticResource IconButton}" Tag="{StaticResource ChromeHover}" Background="#252230">
                   <Path Data="M 6,5 H 14 V 14 H 6 Z M 10,2 H 3 V 11" Width="16" Height="16"
                         Stroke="{StaticResource Accent}" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                 </Button>
                 <Button DockPanel.Dock="Right" Width="36" Margin="6,0,0,0" Click="ImportChapters"
-                        ToolTip="Импорт таймкодов из текста" AutomationProperties.Name="Импорт таймкодов из текста"
+                        ToolTip="{DynamicResource ImportChaptersFromText}" AutomationProperties.Name="{DynamicResource ImportChaptersFromText}"
                         Style="{StaticResource IconButton}" Tag="{StaticResource ChromeHover}" Background="#252230">
                   <Path Data="M 8,2 V 10 M 4,6 L 8,10 L 12,6 M 2,11 V 14 H 14 V 11" Width="16" Height="16"
                         Stroke="{StaticResource Accent}" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                 </Button>
-                <Button Content="+ Добавить таймкод" Click="AddChapter"/>
+                <Button Content="{DynamicResource AddChapter}" Click="AddChapter"/>
               </DockPanel>
-              <Border x:Name="SelectionEditor" Visibility="Collapsed" Background="#211E2B" CornerRadius="10" Padding="10">
-                <StackPanel>
-                  <TextBlock Text="Название" Foreground="{StaticResource Muted}"/>
-                  <TextBox x:Name="ChapterName" AutomationProperties.Name="Название таймкода" Margin="0,4,0,8" TextChanged="NameChanged"/>
-                  <TextBlock Text="Время" Foreground="{StaticResource Muted}"/>
-                  <DockPanel Margin="0,4,0,6">
-                    <Button DockPanel.Dock="Right" Content="Применить" Click="ApplyTime" Margin="5,0,0,0"/>
-                    <TextBox x:Name="ChapterTime" AutomationProperties.Name="Время начала" FontFamily="{StaticResource NumberTypeface}"
-                             Typography.NumeralAlignment="Tabular" PreviewKeyDown="TimeKey"
-                             ToolTip="Потяните влево или вправо, чтобы изменить время"
-                             PreviewMouseLeftButtonDown="ChapterTimePressed" PreviewMouseMove="ChapterTimeMoved"
-                             PreviewMouseLeftButtonUp="ChapterTimeReleased" LostMouseCapture="ChapterTimeCaptureLost"/>
-                  </DockPanel>
-                  <Button Content="Установить текущее время" Click="CurrentTime" HorizontalAlignment="Left" Padding="8,6"/>
-                </StackPanel>
-              </Border>
-              <DockPanel Margin="0,10,0,0">
-                <Button Content="Готово" DockPanel.Dock="Right" Click="Done" Margin="6,0,0,0"/>
-                <Button x:Name="SaveButton" Content="Сохранить" Click="SaveClicked" Style="{StaticResource Primary}"/>
-              </DockPanel>
+              <Button x:Name="SaveButton" IsEnabled="False" Content="{DynamicResource SaveToFile}" Click="SaveClicked"
+                      HorizontalAlignment="Stretch" Style="{StaticResource Primary}"/>
             </StackPanel>
             <TextBlock x:Name="Status" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,8,0,0" Visibility="Collapsed"/>
           </StackPanel>
@@ -321,7 +358,7 @@
           </ScrollViewer>
         </DockPanel>
         <Thumb x:Name="SidebarGrip" HorizontalAlignment="Left" Width="8" Cursor="SizeWE" Focusable="False"
-               ToolTip="Перетащите для изменения ширины" DragStarted="SidebarDragStarted" DragDelta="SidebarDragged">
+               ToolTip="{DynamicResource DragToResize}" DragStarted="SidebarDragStarted" DragDelta="SidebarDragged">
           <Thumb.Template>
             <ControlTemplate TargetType="Thumb">
               <Border Background="Transparent">

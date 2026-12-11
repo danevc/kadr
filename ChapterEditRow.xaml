@@ -1,0 +1,77 @@
+<UserControl x:Class="Kadr.ChapterEditRow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Margin="0,0,0,4">
+  <UserControl.Resources>
+    <Style x:Key="ChapterField" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Grid Background="Transparent">
+              <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" Opacity="0"/>
+              <TextBlock x:Name="DisplayText" Text="{TemplateBinding Text}" TextAlignment="{TemplateBinding TextAlignment}" TextTrimming="CharacterEllipsis"
+                         VerticalAlignment="Center" IsHitTestVisible="False"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="PART_ContentHost" Property="Opacity" Value="1"/>
+                <Setter TargetName="DisplayText" Property="Visibility" Value="Collapsed"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </UserControl.Resources>
+  <Grid MinHeight="32" Margin="0,0,1,0">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="Auto"/><ColumnDefinition Width="27"/>
+      <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+    </Grid.ColumnDefinitions>
+    <Grid>
+      <TextBlock x:Name="TimeMeasure" Text="00:00:00.000" Visibility="Hidden"
+                 HorizontalAlignment="Left" Padding="0,0,2,0" FontSize="12"
+                 FontFamily="{StaticResource NumberTypeface}" Typography.NumeralAlignment="Tabular"/>
+      <TextBox x:Name="TimeBox" Width="{Binding ActualWidth, ElementName=TimeMeasure}"
+               Style="{StaticResource ChapterField}" FontSize="12" TextAlignment="Left"
+               Foreground="{StaticResource TimeSecondary}"
+               AutomationProperties.Name="{DynamicResource StartTime}" FontFamily="{StaticResource NumberTypeface}"
+               Typography.NumeralAlignment="Tabular" TextChanged="TimeChanged" LostKeyboardFocus="TimeLostFocus"
+               PreviewKeyDown="TimeKey" ToolTip="{DynamicResource DragLeftOrRightToAdjustTheTime}"
+               PreviewMouseLeftButtonDown="TimePressed" PreviewMouseMove="TimeMoved"
+               PreviewMouseLeftButtonUp="TimeReleased" LostMouseCapture="TimeCaptureLost"/>
+    </Grid>
+    <Button x:Name="NowButton" Grid.Column="1" Height="20" Padding="0" Margin="2,0,9,0"
+            VerticalAlignment="Center"
+            Foreground="{StaticResource TimeSecondary}"
+            ToolTip="{DynamicResource UseCurrentTime}" AutomationProperties.Name="{DynamicResource UseCurrentTime}"
+            Click="UseNow">
+      <Button.Template>
+        <ControlTemplate TargetType="Button">
+          <Border Background="Transparent">
+            <Path x:Name="Label" Width="11" Height="11" Stretch="Fill"
+                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                  Stroke="{TemplateBinding Foreground}" StrokeThickness="1.1"
+                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                  Data="M 17,9 A 8,8 0 1 1 1,9 A 8,8 0 1 1 17,9 M 9,4.5 V 9 L 12,11"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Label" Property="Opacity" Value=".68"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Button.Template>
+    </Button>
+    <TextBox x:Name="NameBox" Grid.Column="2" Style="{StaticResource ChapterField}"
+             AutomationProperties.Name="{DynamicResource ChapterName}" TextChanged="NameChanged"/>
+    <Button x:Name="DeleteButton" Grid.Column="3" Style="{DynamicResource ChapterRowButton}" Width="22" Height="27" Padding="0" Margin="2,0,0,0"
+            Background="Transparent" BorderBrush="Transparent" Click="Delete"
+            AutomationProperties.Name="{DynamicResource DeleteChapter}" ToolTip="{DynamicResource DeleteChapter}">
+      <Path Data="M 4,4 L 12,12 M 12,4 L 4,12" Width="16" Height="16" Stroke="#F5B0BD" StrokeThickness="1.7"
+            StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+    </Button>
+  </Grid>
+</UserControl>

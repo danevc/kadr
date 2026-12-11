@@ -13,11 +13,11 @@ internal static class Mp4ChapterTracks
         var boxes = Children(reader, input.Length).ToArray();
         var movies = boxes.Where(b => b.Type == "moov").ToArray();
         if (movies.Length != 1 || boxes[^1].End != input.Length || boxes.Any(b => b.Type is "moof" or "mfra"))
-            throw new IOException("Не удалось безопасно обновить главы в этом MP4.");
+            throw new IOException(UiText.Get("Не удалось безопасно обновить главы в этом MP4.", "Could not safely update the chapters in this MP4."));
         foreach (var box in boxes)
         {
             input.Position = box.Start;
-            if (ReadUInt32(reader) == 0) throw new IOException("MP4 содержит блок неопределённого размера.");
+            if (ReadUInt32(reader) == 0) throw new IOException(UiText.Get("MP4 содержит блок неопределённого размера.", "The MP4 contains a box with an unspecified size."));
         }
         var movie = movies[0];
         // Reuse the original movie header and leave media bytes at their original offsets.
@@ -46,14 +46,14 @@ internal static class Mp4ChapterTracks
         }
         if (chapters.Count > 0)
         {
-            if (chapters.Count > 255) throw new IOException("Этот способ записи поддерживает до 255 таймкодов.");
+            if (chapters.Count > 255) throw new IOException(UiText.Get("Этот способ записи поддерживает до 255 таймкодов.", "This writing method supports up to 255 chapters."));
             using var chapterData = new MemoryStream();
             chapterData.Write([1, 0, 0, 0, 0, 0, 0, 0, (byte)chapters.Count]);
             var timestamp = new byte[8];
             foreach (var chapter in chapters)
             {
                 var name = Encoding.UTF8.GetBytes(chapter.Name);
-                if (name.Length > 255) throw new IOException("Сократите название таймкода для записи в этот MP4.");
+                if (name.Length > 255) throw new IOException(UiText.Get("Сократите название таймкода для записи в этот MP4.", "Shorten the chapter title to save it to this MP4."));
                 BinaryPrimitives.WriteInt64BigEndian(timestamp, chapter.Start.Ticks);
                 chapterData.Write(timestamp);
                 chapterData.WriteByte((byte)name.Length);

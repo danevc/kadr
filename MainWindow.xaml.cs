@@ -22,10 +22,8 @@ public partial class MainWindow : Window
 {
     private static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(192, 165, 255));
     private static readonly Brush Unplayed = new SolidColorBrush(Color.FromRgb(92, 83, 106));
-    private static readonly Geometry PlayShape = Geometry.Parse("M 4,2 L 16,9 L 4,16 Z");
+    private static readonly Geometry PlayShape = Geometry.Parse("M 4,3.4 Q 4,1.9 5.3,2.7 L 15.1,8.2 Q 16.4,9 15.1,9.8 L 5.3,15.3 Q 4,16.1 4,14.6 Z");
     private static readonly Geometry PauseShape = Geometry.Parse("M 4,2 H 7 V 16 H 4 Z M 11,2 H 14 V 16 H 11 Z");
-    private static readonly Geometry DeleteShape = Geometry.Parse("M 2,4 H 14 M 6,4 V 2 H 10 V 4 M 4,4 L 4.7,14 H 11.3 L 12,4 M 7,7 V 11 M 9,7 V 11");
-    private static readonly Brush DeleteInk = new SolidColorBrush(Color.FromRgb(245, 176, 189));
     private static readonly TimeSpan Transition = TimeSpan.FromMilliseconds(220);
     private static readonly TimeSpan ControlsFade = TimeSpan.FromMilliseconds(145);
     private static readonly TimeSpan ControlsIdle = TimeSpan.FromMilliseconds(720);
@@ -46,16 +44,13 @@ public partial class MainWindow : Window
     private PlayerSettings settings = PlayerSettings.Load();
     private MediaInfo? info;
     private SystemMediaTransportControls? transport;
-    private Chapter? selected, active;
+    private Chapter? active;
     private string? path;
     private TimeSpan duration, pendingPosition, pausedPosition;
     private TimeSpan? scrubPosition;
-    private Point? chapterDragOrigin;
-    private TimeSpan? chapterDragTime;
-    private string? chapterTimeBeforeDrag;
     private bool resumeAfterScrub;
     private DateTime lastMotion;
-    private bool ready, playing, editing, sidebarOpen, dirty, saving, loadingFields, resumePlaying, ignoreClose;
+    private bool ready, playing, editing, sidebarOpen, dirty, saving, resumePlaying, ignoreClose;
     private WindowState previousWindowState;
     private NativeRect previousWindowBounds, previousVisibleBounds;
     private bool windowedSidebarOpen;
@@ -69,7 +64,9 @@ public partial class MainWindow : Window
 
     public MainWindow(string? initialPath = null)
     {
+        UiText.Use(settings.Language);
         InitializeComponent();
+        UiText.Changed += RefreshLanguage;
         Activated += (_, _) => ApplySettings(PlayerSettings.Load());
         DpiChanged += (_, _) => UpdateAmbient();
         SourceInitialized += (_, _) => ((HwndSource)PresentationSource.FromVisual(this)).AddHook(HandleWindowMessage);
@@ -85,9 +82,14 @@ public partial class MainWindow : Window
             videoClickTimer.Stop();
             TogglePlay();
         };
-        if (initialPath is not null) Loaded += (_, _) => Open(initialPath);
+        if (initialPath is not null)
+        {
+            ShowLoadingVideo();
+            Loaded += (_, _) => Open(initialPath);
+        }
         Closed += (_, _) =>
         {
+            UiText.Changed -= RefreshLanguage;
             timer.Stop();
             videoClickTimer.Stop();
             lifetime.Cancel();
@@ -108,10 +110,23 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog() == true) ApplySettings(dialog.Settings);
     }
 
+    private void RefreshLanguage()
+    {
+        if (path is not null) Title = $"{System.IO.Path.GetFileName(path)} — {UiText.Get("Кадр", "Kadr")}";
+        UpdateMuteButton();
+        UpdateEditorAvailability();
+        PanelTitle.Text = editing ? UiText.Get("Редактор таймкодов", "Chapter editor") : UiText.Get("Таймкоды", "Chapters");
+        System.Windows.Automation.AutomationProperties.SetName(PlayButton,
+            playing ? UiText.Get("Пауза", "Pause") : UiText.Get("Воспроизведение", "Play"));
+        RefreshRows();
+        if (!saving) SetStatus(null);
+    }
+
     private void ApplySettings(PlayerSettings updated)
     {
         var glowChanged = settings.ShowAmbientGlow != updated.ShowAmbientGlow;
         settings = updated;
+        UiText.Use(updated.Language);
         if (glowChanged) UpdateAmbient();
     }
 
@@ -119,7 +134,7 @@ public partial class MainWindow : Window
     {
         var picker = new OpenFileDialog
         {
-            Filter = "Видео (*.mp4;*.mov;*.wmv)|*.mp4;*.mov;*.wmv|Все файлы|*.*", Multiselect = true
+            Filter = UiText.Get("Видео (*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.wmv;*.asf)|*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.wmv;*.asf|Все файлы|*.*", "Video (*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.wmv;*.asf)|*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.wmv;*.asf|All files|*.*"), Multiselect = true
         };
         if (picker.ShowDialog(this) == true) OpenFiles(picker.FileNames);
     }
@@ -138,10 +153,17 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ShowLoadingVideo()
+    {
+        Welcome.Visibility = Visibility.Collapsed;
+        Stage.Background = Brushes.Black;
+    }
+
     private async void Open(string file)
     {
+        ShowLoadingVideo();
         path = System.IO.Path.GetFullPath(file);
-        Title = $"{System.IO.Path.GetFileName(path)} — Кадр";
+        Title = UiText.Get($"{System.IO.Path.GetFileName(path)} — Кадр", $"{System.IO.Path.GetFileName(path)} — Kadr");
         pendingPosition = settings.RememberPosition ? MediaFiles.Resume(path) : TimeSpan.Zero;
         resumePlaying = true;
         muted = settings.StartMuted;
@@ -153,7 +175,7 @@ public partial class MainWindow : Window
             chapters.AddRange(info.Chapters);
         }
         catch (OperationCanceledException) { return; }
-        catch (Exception e) { SetStatus("Таймкоды недоступны. " + ErrorText(e)); }
+        catch (Exception e) { SetStatus(UiText.Get("Таймкоды недоступны. ", "Chapters are unavailable. ") + ErrorText(e)); }
         if (ready && chapters.Count > 0) SetSidebar(true);
         RefreshRows();
         DrawTimeline();
@@ -174,7 +196,7 @@ public partial class MainWindow : Window
         catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or
                                    EntryPointNotFoundException or InvalidOperationException)
         {
-            MediaFailed(e is DllNotFoundException ? "Не найдена библиотека libmpv-2.dll." : e.Message);
+            MediaFailed(e is DllNotFoundException ? UiText.Get("Не найдена библиотека libmpv-2.dll.", "Could not find libmpv-2.dll.") : e.Message);
             return false;
         }
     }
@@ -202,7 +224,11 @@ public partial class MainWindow : Window
         Interlocked.Exchange(ref videoUpdateQueued, 0);
         playback?.ReadEvents(MediaOpened, UpdateAmbient, UpdateFrameStepPosition, MediaFailed);
         if (!ready || playback?.Render(Ambient.Visibility == Visibility.Visible) is not { } frame) return;
-        if (Video.Source != frame) Video.Source = frame;
+        if (Video.Source != frame)
+        {
+            if (Video.Source is null) Stage.SetResourceReference(Panel.BackgroundProperty, "StageBackground");
+            Video.Source = frame;
+        }
         if (LeadingBrush.ImageSource != playback.AmbientFrame)
             LeadingBrush.ImageSource = TrailingBrush.ImageSource = playback.AmbientFrame;
         UpdateFrameStepPosition();
@@ -218,6 +244,7 @@ public partial class MainWindow : Window
     private void MediaOpened()
     {
         if (playback is null || playback.Duration <= 0) return;
+        var firstOpen = duration == TimeSpan.Zero;
         duration = TimeSpan.FromSeconds(playback.Duration);
         TotalTime.Text = Stamp(duration);
         ready = true;
@@ -227,11 +254,7 @@ public partial class MainWindow : Window
         pausedPosition = restore;
         if (restore > TimeSpan.Zero) Seek(restore);
         SetPlaying(resumePlaying);
-        if (Welcome.Visibility == Visibility.Visible)
-        {
-            Fade(Welcome, 0, () => Welcome.Visibility = Visibility.Collapsed);
-            if (chapters.Count > 0) SetSidebar(true);
-        }
+        if (firstOpen && chapters.Count > 0) SetSidebar(true);
         ShowControls();
         DrawTimeline();
         UpdateEditorAvailability();
@@ -241,7 +264,8 @@ public partial class MainWindow : Window
     {
         ClosePlayback();
         ready = playing = false;
-        MessageBox.Show(this, "Не удалось воспроизвести видео.\n" + error, "Кадр",
+        Welcome.Visibility = Visibility.Visible;
+        MessageBox.Show(this, UiText.Get("Не удалось воспроизвести видео.\n", "Could not play the video.\n") + error, UiText.Get("Кадр", "Kadr"),
             MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
@@ -275,7 +299,7 @@ public partial class MainWindow : Window
         if (transport is not null)
             transport.PlaybackStatus = play ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Paused;
         UpdatePlayGlyph(play);
-        System.Windows.Automation.AutomationProperties.SetName(PlayButton, play ? "Пауза" : "Воспроизведение");
+        System.Windows.Automation.AutomationProperties.SetName(PlayButton, play ? UiText.Get("Пауза", "Pause") : UiText.Get("Воспроизведение", "Play"));
         ShowControls();
     }
 
@@ -380,7 +404,7 @@ public partial class MainWindow : Window
         var silent = muted || Volume.Value == 0;
         VolumeWaves.Visibility = silent ? Visibility.Collapsed : Visibility.Visible;
         VolumeCross.Visibility = silent ? Visibility.Visible : Visibility.Collapsed;
-        var action = silent ? "Включить звук" : "Выключить звук";
+        var action = silent ? UiText.Get("Включить звук", "Unmute") : UiText.Get("Выключить звук", "Mute");
         MuteButton.ToolTip = action;
         System.Windows.Automation.AutomationProperties.SetName(MuteButton, action);
     }
@@ -494,13 +518,14 @@ public partial class MainWindow : Window
         if (current != active)
         {
             active = current;
+            UpdateCurrentChapterLabel();
             if (!editing) RefreshRows();
         }
         if (playing && !editing && !SpeedMenu.IsOpen && !Controls.IsMouseOver && !Volume.IsMouseCaptured &&
             DateTime.UtcNow - lastMotion >= ControlsIdle) HideControls();
     }
 
-    private static string Stamp(TimeSpan t, bool milliseconds = false) =>
+    internal static string Stamp(TimeSpan t, bool milliseconds = false) =>
         $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00}" + (milliseconds ? $".{t.Milliseconds:000}" : "");
 
     private void ShowControls()
@@ -795,7 +820,6 @@ public partial class MainWindow : Window
     {
         if (sidebarOpen == open) return;
         sidebarOpen = open;
-        PanelButton.Foreground = open ? Accent : (Brush)FindResource("Ink");
         var from = Sidebar.Visibility == Visibility.Visible ? Sidebar.Width : 0;
         var to = open ? FitSidebar(sidebarWidth) : 0;
         Sidebar.Visibility = Visibility.Visible;
@@ -837,12 +861,11 @@ public partial class MainWindow : Window
 
     private void UpdateEditorAvailability()
     {
-        EditButton.IsEnabled = ready && info is not null && IsMp4;
-        EditButton.ToolTip = !IsMp4 ? "Запись таймкодов доступна для MP4" : null;
+        EditButton.IsEnabled = ready && info is not null && MediaFiles.CanWriteChapters(path);
+        EditButton.ToolTip = MediaFiles.CanWriteChapters(path) ? UiText.Get("Редактировать таймкоды", "Edit chapters")
+            : UiText.Get("Запись таймкодов доступна для MP4, M4V, MOV, MKV, WebM, WMV и ASF", "Saving chapters is available for MP4, M4V, MOV, MKV, WebM, WMV, and ASF");
         ToolTipService.SetShowOnDisabled(EditButton, true);
     }
-
-    private bool IsMp4 => string.Equals(System.IO.Path.GetExtension(path), ".mp4", StringComparison.OrdinalIgnoreCase);
 
     private void EnterEditor(object sender, RoutedEventArgs e)
     {
@@ -858,117 +881,111 @@ public partial class MainWindow : Window
 
     private void UpdateEditor()
     {
-        PanelTitle.Text = editing ? "Редактор таймкодов" : "Таймкоды";
-        EditButton.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
+        PanelTitle.Text = editing ? UiText.Get("Редактор таймкодов", "Chapter editor") : UiText.Get("Таймкоды", "Chapters");
+        EditButton.Visibility = HideChapterPanelButton.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
+        CloseEditorButton.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        CloseEditorButton.IsEnabled = !saving;
+        ChapterRows.IsEnabled = !saving;
         EditorTools.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
-        SaveButton.IsEnabled = dirty && !saving;
         EditorTools.IsEnabled = !saving;
         RefreshRows();
-        LoadSelection();
+    }
+
+    private void UpdateCurrentChapterLabel()
+    {
+        var label = active is null ? UiText.Get("Таймкоды", "Chapters")
+            : string.IsNullOrWhiteSpace(active.Name) ? UiText.Get("Без названия", "Untitled") : active.Name;
+        CurrentChapterLabel.Text = label;
+        System.Windows.Automation.AutomationProperties.SetName(PanelButton, label);
     }
 
     private void RefreshRows()
     {
+        UpdateCurrentChapterLabel();
         ChapterRows.Children.Clear();
         if (chapters.Count == 0)
         {
             ChapterRows.Children.Add(new TextBlock
             {
-                Text = "В этом видео пока нет таймкодов", Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(8, 12, 0, 0)
+                Text = UiText.Get("В этом видео пока нет таймкодов", "This video has no chapters yet"), Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(8, 12, 0, 0)
             });
         }
         foreach (var item in chapters)
         {
-            var highlight = item == (editing ? selected : active);
+            if (editing)
+            {
+                ChapterRows.Children.Add(new ChapterEditRow(this, item));
+                continue;
+            }
+
+            var highlight = item == active;
             var row = new Grid();
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition());
             row.Children.Add(new TextBlock
             {
-                Text = Stamp(item.Start, editing), Style = (Style)FindResource("Timestamp"), Margin = new Thickness(0, 0, 9, 0),
+                Text = Stamp(item.Start), Style = (Style)FindResource("Timestamp"), Margin = new Thickness(0, 0, 9, 0),
                 Foreground = highlight ? (Brush)FindResource("TimePrimary") : (Brush)FindResource("TimeSecondary")
             });
             var label = new TextBlock
             {
-                Text = string.IsNullOrWhiteSpace(item.Name) ? "Без названия" : item.Name,
+                Text = string.IsNullOrWhiteSpace(item.Name) ? UiText.Get("Без названия", "Untitled") : item.Name,
                 TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(label, 1);
             row.Children.Add(label);
             var button = new Button
             {
+                Style = (Style)FindResource("ChapterRowButton"),
                 Content = row, ToolTip = label.Text, Padding = new Thickness(9, 10, 7, 10),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Background = highlight
                     ? new SolidColorBrush(Color.FromRgb(52, 40, 72)) : Brushes.Transparent
             };
-            button.Click += (_, _) =>
-            {
-                if (saving) return;
-                if (editing)
-                {
-                    selected = item;
-                    SetPlaying(false);
-                    RefreshRows();
-                    LoadSelection();
-                }
-                Seek(item.Start);
-            };
-            var actions = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
-            if (editing)
-            {
-                var remove = new Button
-                {
-                    Style = (Style)FindResource("IconButton"), Tag = FindResource("CloseHover"),
-                    Width = 32, Height = 32, Margin = new Thickness(4, 0, 0, 0), IsEnabled = !saving,
-                    ToolTip = "Удалить таймкод",
-                    Content = new System.Windows.Shapes.Path
-                    {
-                        Data = DeleteShape, Stroke = DeleteInk, StrokeThickness = 1.2, Width = 16, Height = 16,
-                        StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
-                    }
-                };
-                System.Windows.Automation.AutomationProperties.SetName(remove, $"Удалить таймкод {label.Text}");
-                DockPanel.SetDock(remove, Dock.Right);
-                remove.Click += (_, _) => DeleteChapter(item);
-                actions.Children.Add(remove);
-            }
-            actions.Children.Add(button);
-            ChapterRows.Children.Add(actions);
+            button.Click += (_, _) => Seek(item.Start);
+            button.Margin = new Thickness(0, 0, 0, 4);
+            ChapterRows.Children.Add(button);
         }
+        UpdateChapterSaveAvailability();
     }
 
-    private void LoadSelection()
+    private IEnumerable<ChapterEditRow> ChapterEditRows => ChapterRows.Children.OfType<ChapterEditRow>();
+
+    internal TimeSpan ChapterDuration => duration;
+    internal TimeSpan ChapterPosition => Position;
+
+    internal void UpdateChapterSaveAvailability() =>
+        SaveButton.IsEnabled = editing && !saving && (dirty || ChapterEditRows.Any(row => row.HasTimeDraft));
+
+    private bool CommitChapterTimes()
     {
-        loadingFields = true;
-        SelectionEditor.Visibility = selected is null ? Visibility.Collapsed : Visibility.Visible;
-        ChapterName.Text = selected?.Name ?? "";
-        ChapterTime.Text = selected is null ? "" : Stamp(selected.Start, true);
-        loadingFields = false;
+        foreach (var row in ChapterEditRows)
+            if (!row.CommitTime()) return false;
+        return true;
     }
 
     private void CopyChapters(object sender, RoutedEventArgs e)
     {
-        if (!editing || saving) return;
+        if (!editing || saving || !CommitChapterTimes()) return;
         if (chapters.Count == 0)
         {
-            SetStatus("В списке пока нет таймкодов.");
+            SetStatus(UiText.Get("В списке пока нет таймкодов.", "There are no chapters to copy."));
             return;
         }
         try
         {
             Clipboard.SetDataObject(ChapterText.Format(chapters), true);
-            SetStatus($"Таймкоды скопированы ({chapters.Count}).");
+            SetStatus(UiText.Get($"Таймкоды скопированы ({chapters.Count}).", $"Copied {chapters.Count} chapters."));
         }
         catch (ExternalException)
         {
-            SetStatus("Не удалось скопировать таймкоды. Попробуйте ещё раз.");
+            SetStatus(UiText.Get("Не удалось скопировать таймкоды. Попробуйте ещё раз.", "Could not copy chapters. Try again."));
         }
     }
 
     private void ImportChapters(object sender, RoutedEventArgs e)
     {
-        if (!editing || !ready || saving) return;
+        if (!editing || !ready || saving || !CommitChapterTimes()) return;
         SetPlaying(false);
         var dialog = new ImportChaptersWindow(this, duration);
         if (dialog.ShowDialog() != true) return;
@@ -980,25 +997,23 @@ public partial class MainWindow : Window
             added++;
         }
         if (added > 0) Changed();
-        SetStatus($"Добавлено: {added}. Совпадений пропущено: {dialog.Chapters.Count - added}.");
+        SetStatus(UiText.Get($"Добавлено: {added}. Совпадений пропущено: {dialog.Chapters.Count - added}.", $"Added {added}. Skipped {dialog.Chapters.Count - added} duplicates."));
     }
 
     private void AddChapter(object sender, RoutedEventArgs e)
     {
-        if (!editing || !ready || saving) return;
+        if (!editing || !ready || saving || !CommitChapterTimes()) return;
         SetPlaying(false);
         var current = Position;
         if (FindNewChapterTime(current) is not { } at)
         {
             SetStatus(current >= duration
-                ? "Перемотайте немного назад, чтобы добавить таймкод."
-                : "До конца видео нет свободного места для нового таймкода.");
+                ? UiText.Get("Перемотайте немного назад, чтобы добавить таймкод.", "Seek back a little to add a chapter.")
+                : UiText.Get("До конца видео нет свободного места для нового таймкода.", "There is no room for another chapter before the end of the video."));
             return;
         }
-        selected = new Chapter(at, $"Таймкод {chapters.Count + 1}");
-        chapters.Add(selected);
+        chapters.Add(new Chapter(at, UiText.Get($"Таймкод {chapters.Count + 1}", $"Chapter {chapters.Count + 1}")));
         Changed();
-        LoadSelection();
         if (at != current) Seek(at);
     }
 
@@ -1026,7 +1041,7 @@ public partial class MainWindow : Window
     private bool ValidateTime(TimeSpan at, Chapter? except)
     {
         if (IsChapterTimeAvailable(at, except)) return true;
-        SetStatus("Выберите время внутри видео, где ещё нет таймкода.");
+        SetStatus(UiText.Get("Выберите время внутри видео, где ещё нет таймкода.", "Choose a time in the video that does not already have a chapter."));
         return false;
     }
 
@@ -1034,128 +1049,54 @@ public partial class MainWindow : Window
         at >= TimeSpan.Zero && at < duration &&
         chapters.All(c => c == except || (c.Start - at).Duration() >= MinimumChapterSpacing);
 
-    private void Changed()
+    private void Changed(bool refreshRows = true)
     {
         dirty = true;
         chapters.Sort((a, b) => a.Start.CompareTo(b.Start));
-        SaveButton.IsEnabled = true;
-        RefreshRows();
+        if (refreshRows) RefreshRows();
         DrawTimeline();
+        UpdateChapterSaveAvailability();
         SetStatus(null);
     }
 
-    private void Replace(Chapter replacement)
+    internal bool ReplaceChapter(Chapter original, Chapter replacement)
     {
-        if (selected is null || !editing || saving) return;
-        var index = chapters.IndexOf(selected);
-        if (index < 0 || selected == replacement) return;
+        if (original == replacement) return true;
+        if (!editing || saving) return false;
+        var index = chapters.IndexOf(original);
+        if (index < 0) return false;
+
+        var timeChanged = original.Start != replacement.Start;
+        if (timeChanged && !ValidateTime(replacement.Start, original)) return false;
         chapters[index] = replacement;
-        selected = replacement;
-        Changed();
+        Changed(refreshRows: false);
+        if (timeChanged)
+        {
+            SetPlaying(false);
+            Seek(replacement.Start);
+        }
+        active = chapters.LastOrDefault(c => c.Start <= Position);
+        UpdateCurrentChapterLabel();
+        return true;
     }
 
-    private void NameChanged(object sender, TextChangedEventArgs e)
-    {
-        if (!loadingFields && selected is not null) Replace(selected with { Name = ChapterName.Text });
-    }
-
-    private void ApplyTime(object sender, RoutedEventArgs e)
-    {
-        if (TimeSpan.TryParseExact(ChapterTime.Text.Trim(), [@"h\:mm\:ss\.fff", @"hh\:mm\:ss\.fff", @"hh\:mm\:ss"],
-            CultureInfo.InvariantCulture, out var at))
-            SetChapterTime(at);
-        else SetStatus("Введите время в формате 00:01:23.450.");
-    }
-
-    private void TimeKey(object sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.Enter) return;
-        ApplyTime(sender, e);
-        e.Handled = true;
-    }
-
-    private void SetChapterTime(TimeSpan at)
-    {
-        if (selected is null || !ValidateTime(at, selected)) return;
-        SetPlaying(false);
-        Replace(selected with { Start = at });
-        ChapterTime.Text = Stamp(at, true);
-        Seek(at);
-    }
-
-    private void ChapterTimePressed(object sender, MouseButtonEventArgs e)
-    {
-        if (!editing || saving || selected is null || !ChapterTime.CaptureMouse()) return;
-        ChapterTime.Focus();
-        var point = e.GetPosition(ChapterTime);
-        chapterDragOrigin = point;
-        chapterTimeBeforeDrag = ChapterTime.Text;
-        if (e.ClickCount > 1) ChapterTime.SelectAll();
-        else ChapterTime.Select(Math.Max(0, ChapterTime.GetCharacterIndexFromPoint(point, true)), 0);
-        e.Handled = true;
-    }
-
-    private void ChapterTimeMoved(object sender, MouseEventArgs e)
-    {
-        if (chapterDragOrigin is not { } origin || selected is null || !ChapterTime.IsMouseCaptured) return;
-        var delta = e.GetPosition(ChapterTime).X - origin.X;
-        if (chapterDragTime is null && Math.Abs(delta) < SystemParameters.MinimumHorizontalDragDistance) return;
-        const double millisecondsPerPixel = 25;
-        var maximum = Math.Max(0, Math.Ceiling(duration.TotalMilliseconds) - 1);
-        chapterDragTime = TimeSpan.FromMilliseconds(Math.Clamp(
-            Math.Round(selected.Start.TotalMilliseconds + delta * millisecondsPerPixel), 0, maximum));
-        ChapterTime.Cursor = Cursors.SizeWE;
-        ChapterTime.Text = Stamp(chapterDragTime.Value, true);
-        e.Handled = true;
-    }
-
-    private void ChapterTimeReleased(object sender, MouseButtonEventArgs e)
-    {
-        if (chapterDragOrigin is null) return;
-        FinishChapterTimeDrag(apply: true);
-        e.Handled = true;
-    }
-
-    private void ChapterTimeCaptureLost(object sender, MouseEventArgs e) => FinishChapterTimeDrag(apply: false);
-
-    private void FinishChapterTimeDrag(bool apply)
-    {
-        if (chapterDragOrigin is null) return;
-        var at = chapterDragTime;
-        chapterDragOrigin = null;
-        chapterDragTime = null;
-        ChapterTime.Cursor = null;
-        if (ChapterTime.IsMouseCaptured) ChapterTime.ReleaseMouseCapture();
-        if (at is null) return;
-        ChapterTime.Text = chapterTimeBeforeDrag ?? "";
-        if (apply && selected?.Start != at) SetChapterTime(at.Value);
-    }
-
-    private void CurrentTime(object sender, RoutedEventArgs e) => SetChapterTime(Position);
-    private void DeleteChapter(Chapter chapter)
+    internal void DeleteChapter(Chapter chapter)
     {
         if (!editing || saving) return;
-        var name = string.IsNullOrWhiteSpace(chapter.Name) ? "Без названия" : chapter.Name;
+        var name = string.IsNullOrWhiteSpace(chapter.Name) ? UiText.Get("Без названия", "Untitled") : chapter.Name;
         var dialog = new ConfirmDeleteWindow(this, $"{Stamp(chapter.Start, true)}   ·   {name}");
         if (dialog.ShowDialog() != true || !chapters.Remove(chapter)) return;
         deleted = chapter;
-        if (selected == chapter)
-        {
-            selected = null;
-            LoadSelection();
-        }
         Changed();
-        SetStatus("Таймкод удалён. Ctrl+Z отменяет удаление.");
+        SetStatus(UiText.Get("Таймкод удалён. Ctrl+Z отменяет удаление.", "Chapter deleted. Press Ctrl+Z to undo."));
     }
 
     private void UndoDeletion()
     {
         if (deleted is null || !ValidateTime(deleted.Start, null)) return;
         chapters.Add(deleted);
-        selected = deleted;
         deleted = null;
         Changed();
-        LoadSelection();
     }
 
     private void StepFrame(int direction)
@@ -1166,14 +1107,14 @@ public partial class MainWindow : Window
         playback.Step(direction);
     }
 
-    private void SetStatus(string? text)
+    internal void SetStatus(string? text)
     {
         Status.Text = text ?? "";
         Status.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static string ErrorText(Exception error) => error is Win32Exception
-        ? "Проверьте, доступны ли FFmpeg и FFprobe через PATH." : error.Message;
+        ? UiText.Get("Проверьте, доступны ли FFmpeg и FFprobe через PATH.", "Make sure FFmpeg and FFprobe are available on PATH.") : error.Message;
 
     private void Report(string text)
     {
@@ -1181,14 +1122,24 @@ public partial class MainWindow : Window
         if (!sidebarOpen) SetSidebar(true);
     }
 
-    private async void SaveClicked(object sender, RoutedEventArgs e) => await Save();
+    private async void SaveClicked(object sender, RoutedEventArgs e) => await ConfirmAndSave();
+
+    private async Task ConfirmAndSave()
+    {
+        if (!editing || saving || !CommitChapterTimes() || !dirty) return;
+        var dialog = new UnsavedChaptersWindow(this, confirmWrite: true);
+        dialog.ShowDialog();
+        if (dialog.Choice == MessageBoxResult.Yes) await Save();
+    }
 
     private async Task<bool> Save()
     {
-        if (!editing || !dirty || saving || path is null || info is null) return !dirty;
+        if (!editing || saving || path is null || info is null) return !dirty;
+        if (!CommitChapterTimes()) return false;
+        if (!dirty) return true;
         if (chapters.Any(c => string.IsNullOrWhiteSpace(c.Name)))
         {
-            Report("Введите название каждого таймкода перед сохранением.");
+            Report(UiText.Get("Введите название каждого таймкода перед сохранением.", "Give each chapter a name before saving."));
             return false;
         }
         pendingPosition = Position;
@@ -1200,18 +1151,18 @@ public partial class MainWindow : Window
         HidePreview();
         ClosePlayback();
         UpdateEditor();
-        SetStatus("Сохраняем таймкоды в MP4…");
+        SetStatus(UiText.Get("Сохраняем таймкоды в файл…", "Saving chapters to the file…"));
         try
         {
             info = await MediaFiles.Write(path, info, chapters, duration, lifetime.Token);
             dirty = false;
             deleted = null;
-            SetStatus("Таймкоды сохранены в MP4");
+            SetStatus(UiText.Get("Таймкоды сохранены в файл", "Chapters saved to the file"));
             return true;
         }
         catch (Exception e)
         {
-            Report("Сохранение не удалось. " + ErrorText(e));
+            Report(UiText.Get("Сохранение не удалось. ", "Could not save. ") + ErrorText(e));
             return false;
         }
         finally
@@ -1222,14 +1173,17 @@ public partial class MainWindow : Window
         }
     }
 
-    private MessageBoxResult AskToSave() => MessageBox.Show(this,
-        "Сохранить изменения таймкодов в видео?\n\n«Нет» отбросит изменения. «Отмена» вернёт к редактору.",
-        "Несохранённые таймкоды", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+    private MessageBoxResult AskToSave()
+    {
+        var dialog = new UnsavedChaptersWindow(this);
+        dialog.ShowDialog();
+        return dialog.Choice;
+    }
 
     private async void Done(object sender, RoutedEventArgs e)
     {
         if (saving) return;
-        if (dirty)
+        if (dirty || ChapterEditRows.Any(row => row.HasTimeDraft))
         {
             var answer = AskToSave();
             if (answer == MessageBoxResult.Cancel || (answer == MessageBoxResult.Yes && !await Save())) return;
@@ -1242,7 +1196,7 @@ public partial class MainWindow : Window
             }
         }
         editing = false;
-        selected = deleted = null;
+        deleted = null;
         SetStatus(null);
         UpdateEditor();
     }
@@ -1251,7 +1205,7 @@ public partial class MainWindow : Window
     {
         if (ignoreClose) return;
         if (saving || closingTransition) { e.Cancel = true; return; }
-        if (dirty)
+        if (dirty || ChapterEditRows.Any(row => row.HasTimeDraft))
         {
             var answer = AskToSave();
             if (answer != MessageBoxResult.No)
@@ -1462,9 +1416,8 @@ public partial class MainWindow : Window
 
     private async void KeyPressed(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && chapterDragOrigin is not null)
+        if (e.Key == Key.Escape && ChapterEditRows.Any(row => row.CancelTimeDrag()))
         {
-            FinishChapterTimeDrag(apply: false);
             e.Handled = true;
             return;
         }
@@ -1505,7 +1458,7 @@ public partial class MainWindow : Window
         if (modifiers == ModifierKeys.Control)
         {
             if (e.Key == Key.O) { OpenFile(sender, e); e.Handled = true; }
-            if (e.Key == Key.S && editing) { e.Handled = true; await Save(); }
+            if (e.Key == Key.S && editing) { e.Handled = true; await ConfirmAndSave(); }
             if (e.Key == Key.Z && editing && !typing)
             { UndoDeletion(); e.Handled = true; }
             return;

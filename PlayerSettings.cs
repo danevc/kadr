@@ -5,6 +5,8 @@ namespace Kadr;
 
 internal sealed record PlayerSettings(bool RememberPosition = true, int SeekSeconds = 5, bool StartMuted = false)
 {
+    public string Language { get; init; } = "ru";
+
     public bool ShowAmbientGlow { get; init; } = true;
 
     private static string SettingsPath => Path.Combine(
@@ -15,7 +17,12 @@ internal sealed record PlayerSettings(bool RememberPosition = true, int SeekSeco
         try
         {
             var settings = JsonSerializer.Deserialize<PlayerSettings>(File.ReadAllText(path ?? SettingsPath)) ?? new();
-            return settings.SeekSeconds is 1 or 5 or 30 ? settings : settings with { SeekSeconds = 5 };
+            return settings with
+            {
+                SeekSeconds = settings.SeekSeconds == 1 || (settings.SeekSeconds is >= 5 and <= 60 && settings.SeekSeconds % 5 == 0)
+                    ? settings.SeekSeconds : 5,
+                Language = settings.Language == "en" ? "en" : "ru"
+            };
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
         {

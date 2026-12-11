@@ -1,0 +1,25 @@
+<Window x:Class="Kadr.UnsavedChaptersWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{DynamicResource UnsavedChapters}" Width="420" SizeToContent="Height"
+        WindowStyle="None" AllowsTransparency="True" ResizeMode="NoResize"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner" Background="Transparent"
+        Foreground="{StaticResource Ink}" FontFamily="{StaticResource BodyTypeface}">
+  <Border Background="#14121C" CornerRadius="15" BorderBrush="#46385B" BorderThickness="1" Padding="17">
+    <StackPanel>
+      <Border Background="{StaticResource PanelHeaderGradient}" Padding="14,11"
+              CornerRadius="11" BorderBrush="#46385B" BorderThickness="1">
+        <TextBlock x:Name="Heading" Text="{DynamicResource UnsavedChapters}" FontFamily="{StaticResource DisplayTypeface}"
+                   FontWeight="SemiBold" FontSize="20" TextWrapping="Wrap"/>
+      </Border>
+      <TextBlock x:Name="Question" Text="{DynamicResource SaveChapterChanges}" Foreground="{StaticResource Muted}"
+                 TextWrapping="Wrap" Margin="9,13,9,16"/>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button Content="{DynamicResource Cancel}" IsCancel="True" Margin="0,0,8,0"/>
+        <Button x:Name="DiscardButton" Content="{DynamicResource Discard}" Click="Discard" Margin="0,0,8,0"
+                Background="#42283A" Foreground="#F6DCE5"/>
+        <Button x:Name="SaveChoice" Content="{DynamicResource Save}" Click="Save" IsDefault="True" Style="{StaticResource Primary}"/>
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</Window>

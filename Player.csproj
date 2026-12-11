@@ -8,11 +8,11 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Kadr</AssemblyName>
-    <Version>0.2.1</Version>
+    <Version>0.3.0</Version>
     <ApplicationIcon>Assets\Kadr.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
-    <Resource Include="Assets\Kadr.ico"/>
+    <Resource Include="Assets\Kadr.ico;Assets\Kadr.Glass.png"/>
     <None Update="THIRD-PARTY-NOTICES.md" CopyToPublishDirectory="PreserveNewest"/>
     <None Update="Assets\Kadr.Video.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
   </ItemGroup>

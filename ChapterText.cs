@@ -11,7 +11,7 @@ internal static class ChapterText
     {
         var (time, title) = chapter;
         var name = title.Replace('\r', ' ').Replace('\n', ' ').Trim();
-        if (name.Length == 0) name = "Без названия";
+        if (name.Length == 0) name = UiText.Get("Без названия", "Untitled");
         return FormattableString.Invariant($"{(long)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}.{time.Milliseconds:000} {name}");
     }));
 
@@ -29,14 +29,14 @@ internal static class ChapterText
                 name = name[1..].TrimStart();
             if (!match.Success || name.Length == 0)
             {
-                error = $"Строка {number}. Ожидается время и название, например «1:25 Основная часть».";
+                error = UiText.Get($"Строка {number}. Ожидается время и название, например «1:25 Основная часть».", $"Line {number}. Enter a time and title, for example “1:25 Main section”.");
                 return false;
             }
             var hours = match.Groups["h"];
             var minutes = Number(match.Groups["m"].Value);
             if (hours.Success && minutes >= 60)
             {
-                error = $"Строка {number}. В формате с часами минуты должны быть от 00 до 59.";
+                error = UiText.Get($"Строка {number}. В формате с часами минуты должны быть от 00 до 59.", $"Line {number}. With hours specified, minutes must be between 00 and 59.");
                 return false;
             }
             var milliseconds = ((hours.Success ? Number(hours.Value) * 3600d : 0) +
@@ -44,12 +44,12 @@ internal static class ChapterText
                 Number(match.Groups["ms"].Value.PadRight(3, '0'));
             if (milliseconds >= duration.TotalMilliseconds)
             {
-                error = $"Строка {number}. Время выходит за пределы видео.";
+                error = UiText.Get($"Строка {number}. Время выходит за пределы видео.", $"Line {number}. The time is outside the video.");
                 return false;
             }
             chapters.Add(new Chapter(TimeSpan.FromMilliseconds(milliseconds), name));
         }
-        error = chapters.Count == 0 ? "Вставьте хотя бы один таймкод." : "";
+        error = chapters.Count == 0 ? UiText.Get("Вставьте хотя бы один таймкод.", "Paste at least one chapter.") : "";
         return chapters.Count > 0;
     }
 

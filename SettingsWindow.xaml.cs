@@ -15,17 +15,28 @@ public partial class SettingsWindow : Window
         RememberPosition.IsChecked = settings.RememberPosition;
         StartMuted.IsChecked = settings.StartMuted;
         ShowAmbientGlow.IsChecked = settings.ShowAmbientGlow;
-        SeekOne.IsChecked = settings.SeekSeconds == 1;
-        SeekFive.IsChecked = settings.SeekSeconds == 5;
-        SeekThirty.IsChecked = settings.SeekSeconds == 30;
+        Russian.IsChecked = settings.Language == "ru";
+        English.IsChecked = settings.Language == "en";
+        SeekMin.Text = Seconds(1);
+        SeekMax.Text = Seconds(60);
+        SeekStep.Value = settings.SeekSeconds;
+        SeekValue.Text = Seconds(settings.SeekSeconds);
+    }
+
+    private static string Seconds(int value) => $"{value} {UiText.Get("с", "s")}";
+
+    private void SeekStepChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (SeekValue is not null) SeekValue.Text = Seconds((int)e.NewValue);
     }
 
     private void Save(object sender, RoutedEventArgs e)
     {
         var settings = new PlayerSettings(RememberPosition.IsChecked == true,
-            SeekOne.IsChecked == true ? 1 : SeekThirty.IsChecked == true ? 30 : 5, StartMuted.IsChecked == true)
+            (int)SeekStep.Value, StartMuted.IsChecked == true)
         {
-            ShowAmbientGlow = ShowAmbientGlow.IsChecked == true
+            ShowAmbientGlow = ShowAmbientGlow.IsChecked == true,
+            Language = English.IsChecked == true ? "en" : "ru"
         };
         try
         {
@@ -35,7 +46,8 @@ public partial class SettingsWindow : Window
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            Error.Text = "Не удалось записать настройки. Проверьте доступ к папке профиля.";
+            Error.Text = UiText.Get("Не удалось записать настройки. Проверьте доступ к папке профиля.",
+                "Could not save settings. Check access to your profile folder.");
             Error.Visibility = Visibility.Visible;
         }
     }

@@ -16,6 +16,18 @@ internal static class MediaFiles
     private const string LeadIn = "До первой главы";
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
+    public static bool CanWriteChapters(string? path) => ChapterContainer(path) is not null;
+
+    private static string? ChapterContainer(string? path) => Path.GetExtension(path)?.ToLowerInvariant() switch
+    {
+        ".mp4" or ".m4v" => "mp4",
+        ".mov" => "mov",
+        ".mkv" => "matroska",
+        ".webm" => "webm",
+        ".wmv" or ".asf" => "asf",
+        _ => null
+    };
+
     public static string Version(string path)
     {
         var file = new FileInfo(path);
@@ -31,7 +43,7 @@ internal static class MediaFiles
             StandardErrorEncoding = Encoding.UTF8
         };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        using var process = Process.Start(start) ?? throw new IOException($"Не удалось запустить {executable}.");
+        using var process = Process.Start(start) ?? throw new IOException(UiText.Get($"Не удалось запустить {executable}.", $"Could not launch {executable}."));
         using var cancel = token.Register(() =>
         {
             try { if (!process.HasExited) process.Kill(); }
@@ -65,10 +77,11 @@ internal static class MediaFiles
         var chapters = root.GetProperty("chapters").EnumerateArray().Select(c =>
             new Chapter(TimeSpan.FromSeconds(double.Parse(c.GetProperty("start_time").GetString()!, Invariant)),
                 Tag(c, "title") ?? "")).OrderBy(c => c.Start).ToList();
-        if (chapters.Count > 1 && chapters[0] == new Chapter(TimeSpan.Zero, LeadIn)) chapters.RemoveAt(0);
+        if ((ChapterContainer(path) is "mp4" or "mov") &&
+            chapters.Count > 1 && chapters[0] == new Chapter(TimeSpan.Zero, LeadIn)) chapters.RemoveAt(0);
         var streams = new List<string>();
         var chapterTracks = new List<int>();
-        var referenced = Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase)
+        var referenced = ChapterContainer(path) is "mp4" or "mov"
             ? Mp4ChapterTracks.Read(path) : [];
         foreach (var stream in root.GetProperty("streams").EnumerateArray())
         {
@@ -85,11 +98,12 @@ internal static class MediaFiles
         }
         var format = root.GetProperty("format");
         var tags = format.TryGetProperty("tags", out var tagList)
-            ? tagList.EnumerateObject().Where(t => t.Name is not ("major_brand" or "minor_version" or "compatible_brands" or "encoder"))
-                                       .ToDictionary(t => t.Name, t => t.Value.ToString())
+            ? tagList.EnumerateObject().Where(t => t.Name.ToLowerInvariant() is not ("major_brand" or "minor_version" or "compatible_brands" or "encoder"))
+                                       .GroupBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+                                       .ToDictionary(g => g.Key, g => g.First().Value.ToString(), StringComparer.OrdinalIgnoreCase)
             : [];
         return version == Version(path) ? new(chapters, streams, chapterTracks, tags, version)
-            : throw new IOException("Видео изменилось. Откройте его заново.");
+            : throw new IOException(UiText.Get("Видео изменилось. Откройте его заново.", "The video has changed. Open it again."));
     }
 
     private static string? Tag(JsonElement element, string key) =>
@@ -104,7 +118,7 @@ internal static class MediaFiles
         using var data = await Run("ffmpeg", token, "-v", "error", "-nostdin", "-ss",
             Math.Max(0, at.TotalSeconds).ToString("F6", Invariant), "-i", path, "-map", "0:v:0",
             "-frames:v", "1", "-vf", scale, "-f", "image2pipe", "-vcodec", "mjpeg", "-threads", "1", "pipe:1");
-        if (data.Length == 0) throw new IOException("Кадр недоступен.");
+        if (data.Length == 0) throw new IOException(UiText.Get("Кадр недоступен.", "The frame is unavailable."));
         var bitmap = new BitmapImage();
         bitmap.BeginInit();
         bitmap.CacheOption = BitmapCacheOption.OnLoad;
@@ -117,13 +131,31 @@ internal static class MediaFiles
     public static async Task<MediaInfo> Write(string path, MediaInfo original, IReadOnlyList<Chapter> chapters, TimeSpan duration, CancellationToken token)
     {
         var stem = Path.Combine(Path.GetDirectoryName(path)!, $".kadr-{Guid.NewGuid():N}");
-        var temporary = stem + ".mp4";
+        var container = ChapterContainer(path) ?? throw new IOException(
+            UiText.Get("Этот формат не поддерживает запись глав в Кадре.", "Kadr cannot write chapters in this format."));
+        var temporary = stem + Path.GetExtension(path);
         var metadata = stem + ".txt";
         try
         {
-            if (original.Version != Version(path)) throw new IOException("Этот файл уже изменился. Откройте его заново.");
+            if (original.Version != Version(path)) throw new IOException(UiText.Get("Этот файл уже изменился. Откройте его заново.", "This file has changed. Open it again."));
+            if (container == "asf")
+            {
+                await using (var source = File.OpenRead(path))
+                await using (var destination = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    await source.CopyToAsync(destination, token);
+
+                await Task.Run(() => AsfChapterMarkers.Write(temporary, chapters, token), token);
+                var updated = await Read(temporary, token);
+                if (VerificationError(updated, original, chapters) is { } asfError)
+                    throw new IOException(asfError);
+
+                token.ThrowIfCancellationRequested();
+                ReplaceVerified(temporary, path, original.Version);
+                return updated with { Version = Version(path) };
+            }
+
             var embedded = chapters.ToList();
-            if (embedded.Count > 0 && embedded[0].Start > TimeSpan.Zero)
+            if ((container is "mp4" or "mov") && embedded.Count > 0 && embedded[0].Start > TimeSpan.Zero)
                 embedded.Insert(0, new(TimeSpan.Zero, LeadIn));
             var content = new StringBuilder(";FFMETADATA1\n");
             for (int i = 0; i < embedded.Count; i++)
@@ -136,17 +168,23 @@ internal static class MediaFiles
             await File.WriteAllTextAsync(metadata, content.ToString(), token);
             var args = new List<string> { "-v", "error", "-nostdin", "-n", "-i", path, "-f", "ffmetadata", "-i", metadata, "-map", "0" };
             foreach (var track in original.ChapterTracks) args.AddRange(["-map", $"-0:{track}"]);
-            args.AddRange(["-map_metadata", "0", "-map_chapters", "1", "-c", "copy", "-movflags", "+faststart+use_metadata_tags", temporary]);
+            args.AddRange(["-map_metadata", "0", "-map_chapters", "1", "-c", "copy"]);
+            if (container is "mp4" or "mov") args.AddRange(["-movflags", "+faststart+use_metadata_tags"]);
+            args.AddRange(["-f", container, temporary]);
             MediaInfo? check = null;
             try
             {
                 using var result = await Run("ffmpeg", token, args.ToArray());
                 check = await Read(temporary, token);
             }
-            catch (IOException e) when (e.Message.Contains("Could not find tag for codec none", StringComparison.OrdinalIgnoreCase))
+            catch (IOException e) when (container == "mp4" && e.Message.Contains("Could not find tag for codec none", StringComparison.OrdinalIgnoreCase))
             {
             }
-            if (check is null || VerificationError(check, original, chapters) is not null)
+            var verificationError = check is null ? null : VerificationError(check, original, chapters);
+            if (container != "mp4" && verificationError is not null)
+                throw new IOException(verificationError);
+
+            if (check is null || verificationError is not null)
             {
                 token.ThrowIfCancellationRequested();
                 File.Delete(temporary);
@@ -154,7 +192,7 @@ internal static class MediaFiles
                 await Task.Run(() => Mp4ChapterTracks.WriteWithoutRemux(path, temporary, chapters), token);
                 var allUpdated = await Read(temporary, token, includeChapterTracks: true);
                 if (VerificationError(allUpdated, allOriginal, chapters) is { } error)
-                    throw new IOException($"{error} Исходный MP4 сохранён.");
+                    throw new IOException(UiText.Get($"{error} Исходный MP4 сохранён.", $"{error} The original MP4 was preserved."));
                 check = await Read(temporary, token);
             }
             token.ThrowIfCancellationRequested();
@@ -173,15 +211,15 @@ internal static class MediaFiles
     private static string? VerificationError(MediaInfo updated, MediaInfo original, IReadOnlyList<Chapter> chapters)
     {
         if (!updated.Streams.SequenceEqual(original.Streams))
-            return "После записи изменился список дорожек.";
+            return UiText.Get("После записи изменился список дорожек.", "The track list changed after writing.");
         if (original.Tags.Any(tag => !updated.Tags.TryGetValue(tag.Key, out var value) || value != tag.Value))
-            return "После записи изменились метаданные видео.";
+            return UiText.Get("После записи изменились метаданные видео.", "The video metadata changed after writing.");
         if (updated.Chapters.Count != chapters.Count)
-            return $"Не совпало число таймкодов. Ожидалось {chapters.Count}, записано {updated.Chapters.Count}.";
+            return UiText.Get($"Не совпало число таймкодов. Ожидалось {chapters.Count}, записано {updated.Chapters.Count}.", $"Chapter count mismatch. Expected {chapters.Count}, wrote {updated.Chapters.Count}.");
         for (var i = 0; i < chapters.Count; i++)
             if (updated.Chapters[i].Name != chapters[i].Name ||
                 (updated.Chapters[i].Start - chapters[i].Start).Duration() > TimeSpan.FromMilliseconds(1))
-                return $"Не совпало время или название таймкода №{i + 1}.";
+                return UiText.Get($"Не совпало время или название таймкода №{i + 1}.", $"The time or name of chapter {i + 1} did not match.");
         return null;
     }
 
@@ -190,12 +228,12 @@ internal static class MediaFiles
         using var guard = new Mutex(false, "Kadr.Save." + PathKey(path));
         try
         {
-            if (!guard.WaitOne(0)) throw new IOException("Этот файл сейчас сохраняется из другого окна.");
+            if (!guard.WaitOne(0)) throw new IOException(UiText.Get("Этот файл сейчас сохраняется из другого окна.", "Another window is saving this file."));
         }
         catch (AbandonedMutexException) { }
         try
         {
-            if (version != Version(path)) throw new IOException("Этот файл уже изменился. Откройте его заново.");
+            if (version != Version(path)) throw new IOException(UiText.Get("Этот файл уже изменился. Откройте его заново.", "This file has changed. Open it again."));
             File.Replace(temporary, path, null);
         }
         finally { guard.ReleaseMutex(); }

@@ -1,6 +1,6 @@
 # Кадр
 
-Кадр — видеоплеер для Windows с редактором таймкодов. Подходит для обычного просмотра и для разметки длинных записей, лекций и выступлений. В MP4 таймкоды сохраняются внутри файла как главы и переносятся вместе с видео.
+Кадр — видеоплеер для Windows с редактором таймкодов. Подходит для обычного просмотра и для разметки длинных записей, лекций и выступлений. Таймкоды сохраняются внутри файла и переносятся вместе с видео.
 
 [Скачать для Windows x64](https://github.com/danevc/kadr/releases/latest/download/Kadr-windows-x64.zip) · [Что нового](CHANGELOG.md) · [English](#english)
 
@@ -11,14 +11,14 @@
 - Отдельное окно для каждого видео, полноэкранный режим, регулировка скорости и запоминание позиции просмотра.
 - Шкала с сегментами по главам, подсказками и миниатюрами. Боковую панель таймкодов можно расширить или свернуть.
 - Отдельный режим редактирования. Можно добавить таймкод, задать название, ввести время с точностью до миллисекунд или изменить его перетаскиванием. Для удаления нужно подтверждение.
-- Сохранение таймкодов в MP4 без перекодирования. Если на выбранном месте уже есть таймкод, при добавлении плеер ищет свободную позицию впереди.
+- Сохранение таймкодов в MP4, MOV, MKV, WebM, M4V, WMV и ASF без перекодирования. Если на выбранном месте уже есть таймкод, при добавлении плеер ищет свободную позицию впереди.
 
 ## Как начать
 
 1. Распакуйте ZIP целиком и запустите `Kadr.exe`. Сборка включает среду .NET и проверена на Windows 11 x64.
-2. Откройте видео через `Ctrl+O` или перетащите его в окно. Плеер рассчитан на MP4, MOV и WMV.
+2. Откройте видео через `Ctrl+O` или перетащите его в окно.
 3. Для работы с таймкодами и миниатюрами установите [FFmpeg и FFprobe для Windows](https://ffmpeg.org/download.html#build-windows) и добавьте папку с ними в `PATH`. Для воспроизведения, перемотки и покадрового шага используется libmpv из архива приложения.
-4. Откройте **Таймкоды → Редактировать таймкоды**. Кнопка со стрелкой рядом с «Добавить таймкод» принимает строки вида `0:00 Вступление`. Отметки на занятом времени пропускаются. Чтобы записать изменения в исходный MP4, нажмите **Сохранить** или `Ctrl+S`.
+4. Откройте панель таймкодов щелчком по названию главы рядом со временем видео. Нажмите карандаш, чтобы редактировать название и время прямо в строках. Кнопка импорта принимает строки вида `0:00 Вступление`. Для записи нажмите **Сохранить в файл** или `Ctrl+S` и подтвердите действие.
 
 Если первая глава начинается позже нуля, другие плееры могут показать служебную главу «До первой главы». Кадр скрывает её.
 
@@ -42,7 +42,7 @@ dotnet publish -c Release -r win-x64 --self-contained true -o bin/Publish
 
 ## English
 
-Kadr is a Windows video player with a timestamp editor. Use it for everyday playback or to mark sections in long recordings, lectures, and talks. In MP4 files, timestamps are saved as embedded chapters and travel with the video.
+Kadr is a Windows video player with a timestamp editor. Use it for everyday playback or to mark sections in long recordings, lectures, and talks. Timestamps are embedded in the file and travel with the video.
 
 [Download for Windows x64](https://github.com/danevc/kadr/releases/latest/download/Kadr-windows-x64.zip) · [Changelog](CHANGELOG.md#english) · [Русский](#кадр)
 
@@ -51,14 +51,14 @@ Kadr is a Windows video player with a timestamp editor. Use it for everyday play
 - Independent playback windows, full-screen mode, playback speed controls, and saved playback positions.
 - A segmented timeline with chapter labels and thumbnail previews. The timestamp sidebar is resizable and collapsible.
 - A separate editing mode for adding, renaming, and removing timestamps. Enter millisecond values directly or drag the time field to adjust them. Deletion requires confirmation.
-- Save timestamps into MP4 files without re-encoding. Adding a timestamp at an occupied position finds the next available position ahead.
+- Save timestamps into MP4, MOV, MKV, WebM, M4V, WMV, and ASF without re-encoding. Adding a timestamp at an occupied position finds the next available position ahead.
 
 ### Getting started
 
 1. Extract the entire ZIP and run `Kadr.exe`. This build includes the .NET runtime and was tested on Windows 11 x64.
-2. Open a video with `Ctrl+O` or drag it into the window. Kadr targets MP4, MOV, and WMV.
+2. Open a video with `Ctrl+O` or drag it into the window.
 3. Install [FFmpeg and FFprobe for Windows](https://ffmpeg.org/download.html#build-windows) and add their folder to `PATH` for timestamp tools and thumbnails. Playback, seeking, and frame stepping use the bundled libmpv.
-4. Choose **Таймкоды → Редактировать таймкоды** (*Timestamps → Edit timestamps*) in the Russian-language interface. The arrow button next to *Add timestamp* imports lines such as `0:00 Introduction` and skips occupied positions. To write changes to the original MP4, select **Сохранить** (*Save*) or press `Ctrl+S`.
+4. Click the current chapter next to playback time to open the sidebar. Click the pencil to edit chapter names and times in the list. The import button accepts lines such as `0:00 Introduction`. To write changes, select **Save to file** or press `Ctrl+S` and confirm.
 
 If the first chapter starts after zero, other players may display a placeholder chapter before it. Kadr hides this chapter.
 
