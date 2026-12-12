@@ -6,13 +6,13 @@ public partial class UnsavedChaptersWindow : Window
 {
     internal MessageBoxResult Choice { get; private set; } = MessageBoxResult.Cancel;
 
-    internal UnsavedChaptersWindow(Window owner, bool confirmWrite = false)
+    internal UnsavedChaptersWindow(Window owner, bool confirmWrite = false, string heading = "ConfirmChapterWrite")
     {
         InitializeComponent();
         Owner = owner;
         if (confirmWrite)
         {
-            Heading.SetResourceReference(System.Windows.Controls.TextBlock.TextProperty, "ConfirmChapterWrite");
+            Heading.SetResourceReference(System.Windows.Controls.TextBlock.TextProperty, heading);
             Title = Heading.Text;
             Question.Visibility = Visibility.Collapsed;
             DiscardButton.Visibility = Visibility.Collapsed;

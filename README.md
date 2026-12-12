@@ -9,6 +9,7 @@
 ## Возможности
 
 - Отдельное окно для каждого видео, полноэкранный режим, регулировка скорости и запоминание позиции просмотра.
+- Поворот на 90° и сохранение ориентации в исходный MP4, M4V или MOV с одной видеодорожкой без перекодирования.
 - Шкала с сегментами по главам, подсказками и миниатюрами. Боковую панель таймкодов можно расширить или свернуть.
 - Отдельный режим редактирования. Можно добавить таймкод, задать название, ввести время с точностью до миллисекунд или изменить его перетаскиванием. Для удаления нужно подтверждение.
 - Сохранение таймкодов в MP4, MOV, MKV, WebM, M4V, WMV и ASF без перекодирования. Если на выбранном месте уже есть таймкод, при добавлении плеер ищет свободную позицию впереди.
@@ -49,6 +50,7 @@ Kadr is a Windows video player with a timestamp editor. Use it for everyday play
 ### Features
 
 - Independent playback windows, full-screen mode, playback speed controls, and saved playback positions.
+- Rotate by 90° and save the orientation to the original MP4, M4V, or MOV file with one video track without re-encoding.
 - A segmented timeline with chapter labels and thumbnail previews. The timestamp sidebar is resizable and collapsible.
 - A separate editing mode for adding, renaming, and removing timestamps. Enter millisecond values directly or drag the time field to adjust them. Deletion requires confirmation.
 - Save timestamps into MP4, MOV, MKV, WebM, M4V, WMV, and ASF without re-encoding. Adding a timestamp at an occupied position finds the next available position ahead.

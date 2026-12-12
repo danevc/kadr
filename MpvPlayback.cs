@@ -11,6 +11,7 @@ internal sealed unsafe class MpvPlayback : IDisposable
     private nint player, renderer;
     private int renderPending;
     private int renderWidth, renderHeight;
+    private int ambientRotation;
     private WriteableBitmap? bitmap, ambientFrame;
     private const int AmbientWidth = 64, AmbientHeight = 36;
     private readonly int[] ambientPixels = new int[AmbientWidth * AmbientHeight];
@@ -65,6 +66,7 @@ internal sealed unsafe class MpvPlayback : IDisposable
     public TimeSpan Position => TimeSpan.FromSeconds(Math.Max(0, Number("time-pos")));
     public int VideoWidth => (int)Number("dwidth");
     public int VideoHeight => (int)Number("dheight");
+    public int VideoRotation => (int)Number("video-out-params/rotate");
     public bool EndReached
     {
         get
@@ -117,7 +119,7 @@ internal sealed unsafe class MpvPlayback : IDisposable
         renderHeight = Math.Max(1, (int)Math.Round((double)sourceHeight * renderWidth / sourceWidth));
     }
 
-    public WriteableBitmap? Render(bool showAmbient)
+    public WriteableBitmap? Render(bool showAmbient, int rotation)
     {
         var width = renderWidth;
         var height = renderHeight;
@@ -126,9 +128,9 @@ internal sealed unsafe class MpvPlayback : IDisposable
         var resized = bitmap?.PixelWidth != width || bitmap.PixelHeight != height;
         var hasFrame = Interlocked.Exchange(ref renderPending, 0) != 0 &&
             (MpvNative.mpv_render_context_update(renderer) & 1) != 0;
-        var ambientJustShown = showAmbient && !ambientWasVisible;
+        var refreshAmbient = showAmbient && (!ambientWasVisible || ambientRotation != rotation);
         ambientWasVisible = showAmbient;
-        if (!resized && !hasFrame && !ambientJustShown) return null;
+        if (!resized && !hasFrame && !refreshAmbient) return null;
 
         var target = resized
             ? new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgr32, null)
@@ -152,7 +154,11 @@ internal sealed unsafe class MpvPlayback : IDisposable
                 default
             };
             if (MpvNative.mpv_render_context_render(renderer, parameters) < 0) return null;
-            if (showAmbient) UpdateAmbientFrame(target);
+            if (showAmbient)
+            {
+                UpdateAmbientFrame(target, rotation);
+                ambientRotation = rotation;
+            }
             target.AddDirtyRect(new Int32Rect(0, 0, width, height));
         }
         finally
@@ -164,13 +170,33 @@ internal sealed unsafe class MpvPlayback : IDisposable
         return target;
     }
 
-    private void UpdateAmbientFrame(WriteableBitmap source)
+    private void UpdateAmbientFrame(WriteableBitmap source, int rotation)
     {
+        var width = source.PixelWidth;
+        var height = source.PixelHeight;
+        var buffer = (byte*)source.BackBuffer;
+        var stride = source.BackBufferStride;
         for (var y = 0; y < AmbientHeight; y++)
         {
-            var row = (int*)((byte*)source.BackBuffer + y * source.PixelHeight / AmbientHeight * source.BackBufferStride);
+            var vertical = y * height / AmbientHeight;
+            if (rotation == 0)
+            {
+                var row = (int*)(buffer + vertical * stride);
+                for (var x = 0; x < AmbientWidth; x++)
+                    ambientPixels[y * AmbientWidth + x] = row[x * width / AmbientWidth];
+                continue;
+            }
             for (var x = 0; x < AmbientWidth; x++)
-                ambientPixels[y * AmbientWidth + x] = row[x * source.PixelWidth / AmbientWidth];
+            {
+                var (sx, sy) = rotation switch
+                {
+                    90 => (y * width / AmbientHeight, height - 1 - x * height / AmbientWidth),
+                    180 => (width - 1 - x * width / AmbientWidth, height - 1 - vertical),
+                    _ => (width - 1 - y * width / AmbientHeight, x * height / AmbientWidth)
+                };
+                var row = (int*)(buffer + sy * stride);
+                ambientPixels[y * AmbientWidth + x] = row[sx];
+            }
         }
 
         // Blur the small colour image before WPF stretches it into the margins.

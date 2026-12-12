@@ -15,6 +15,9 @@
   <sys:String x:Key="Volume">Громкость</sys:String>
   <sys:String x:Key="VolumeKeys">Громкость (↑ / ↓)</sys:String>
   <sys:String x:Key="PlaybackSpeed">Скорость воспроизведения</sys:String>
+  <sys:String x:Key="RotateVideo">Повернуть видео на 90° вправо</sys:String>
+  <sys:String x:Key="SaveRotation">Сохранить поворот в исходный файл</sys:String>
+  <sys:String x:Key="ConfirmRotationWrite">Сохранить поворот в исходный файл?</sys:String>
   <sys:String x:Key="Speed">Скорость</sys:String>
   <sys:String x:Key="Chapters">Таймкоды</sys:String>
   <sys:String x:Key="ShowOrHideChapters">Показать или скрыть таймкоды</sys:String>

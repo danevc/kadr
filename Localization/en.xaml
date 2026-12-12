@@ -15,6 +15,9 @@
   <sys:String x:Key="Volume">Volume</sys:String>
   <sys:String x:Key="VolumeKeys">Volume (↑ / ↓)</sys:String>
   <sys:String x:Key="PlaybackSpeed">Playback speed</sys:String>
+  <sys:String x:Key="RotateVideo">Rotate video 90° clockwise</sys:String>
+  <sys:String x:Key="SaveRotation">Save rotation to the original file</sys:String>
+  <sys:String x:Key="ConfirmRotationWrite">Save rotation to the original file?</sys:String>
   <sys:String x:Key="Speed">Speed</sys:String>
   <sys:String x:Key="Chapters">Chapters</sys:String>
   <sys:String x:Key="ShowOrHideChapters">Show or hide chapters</sys:String>

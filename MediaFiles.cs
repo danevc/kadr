@@ -17,6 +17,7 @@ internal static class MediaFiles
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
     public static bool CanWriteChapters(string? path) => ChapterContainer(path) is not null;
+    public static bool CanWriteRotation(string? path) => ChapterContainer(path) is "mp4" or "mov";
 
     private static string? ChapterContainer(string? path) => Path.GetExtension(path)?.ToLowerInvariant() switch
     {
@@ -221,6 +222,29 @@ internal static class MediaFiles
                 (updated.Chapters[i].Start - chapters[i].Start).Duration() > TimeSpan.FromMilliseconds(1))
                 return UiText.Get($"Не совпало время или название таймкода №{i + 1}.", $"The time or name of chapter {i + 1} did not match.");
         return null;
+    }
+
+    public static async Task<string> WriteRotation(string path, string version, int degrees, CancellationToken token)
+    {
+        if (!CanWriteRotation(path)) throw new ArgumentException(nameof(path));
+        if (version != Version(path)) throw new IOException(UiText.Get("Этот файл уже изменился. Откройте его заново.", "This file has changed. Open it again."));
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await using (var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.Asynchronous))
+            await using (var destination = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous))
+                await source.CopyToAsync(destination, token);
+            Mp4ChapterTracks.RotateVideo(temporary, degrees);
+            token.ThrowIfCancellationRequested();
+            ReplaceVerified(temporary, path, version);
+            return Version(path);
+        }
+        finally
+        {
+            try { File.Delete(temporary); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     private static void ReplaceVerified(string temporary, string path, string version)

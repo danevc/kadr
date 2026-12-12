@@ -46,6 +46,8 @@ public partial class MainWindow : Window
     private SystemMediaTransportControls? transport;
     private Chapter? active;
     private string? path;
+    private string? rotationFileVersion;
+    private int rotation, displayRotation;
     private TimeSpan duration, pendingPosition, pausedPosition;
     private TimeSpan? scrubPosition;
     private bool resumeAfterScrub;
@@ -171,6 +173,7 @@ public partial class MainWindow : Window
         if (!StartPlayback(path)) return;
         try
         {
+            rotationFileVersion = MediaFiles.Version(path);
             info = await MediaFiles.Read(path, lifetime.Token);
             chapters.AddRange(info.Chapters);
         }
@@ -222,8 +225,8 @@ public partial class MainWindow : Window
     private void RenderVideo()
     {
         Interlocked.Exchange(ref videoUpdateQueued, 0);
-        playback?.ReadEvents(MediaOpened, UpdateAmbient, UpdateFrameStepPosition, MediaFailed);
-        if (!ready || playback?.Render(Ambient.Visibility == Visibility.Visible) is not { } frame) return;
+        playback?.ReadEvents(MediaOpened, VideoChanged, UpdateFrameStepPosition, MediaFailed);
+        if (!ready || playback?.Render(Ambient.Visibility == Visibility.Visible, displayRotation) is not { } frame) return;
         if (Video.Source != frame)
         {
             if (Video.Source is null) Stage.SetResourceReference(Panel.BackgroundProperty, "StageBackground");
@@ -264,6 +267,7 @@ public partial class MainWindow : Window
     {
         ClosePlayback();
         ready = playing = false;
+        UpdateEditorAvailability();
         Welcome.Visibility = Visibility.Visible;
         MessageBox.Show(this, UiText.Get("Не удалось воспроизвести видео.\n", "Could not play the video.\n") + error, UiText.Get("Кадр", "Kadr"),
             MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -495,6 +499,66 @@ public partial class MainWindow : Window
         else if (playing && !editing) HideControls();
     }
 
+    private void RotateClicked(object sender, RoutedEventArgs e)
+    {
+        if (!RotateButton.IsEnabled || playback is null) return;
+        rotation = (rotation + 90) % 360;
+        PreviewImage.LayoutTransform = new RotateTransform(rotation);
+        VideoChanged();
+    }
+
+    private void VideoChanged()
+    {
+        UpdateAmbient();
+        UpdateRotationButtons();
+    }
+
+    private void UpdateRotationButtons()
+    {
+        RotateButton.IsEnabled = ready && !saving && playback is { VideoWidth: > 0 };
+        SaveRotationButton.Visibility = rotation != 0 && MediaFiles.CanWriteRotation(path)
+            ? Visibility.Visible : Visibility.Collapsed;
+        SaveRotationButton.IsEnabled = RotateButton.IsEnabled && rotationFileVersion is not null;
+    }
+
+    private async void SaveRotationClicked(object sender, RoutedEventArgs e)
+    {
+        if (!SaveRotationButton.IsEnabled || rotation == 0 || path is null || rotationFileVersion is null) return;
+        var dialog = new UnsavedChaptersWindow(this, confirmWrite: true, heading: "ConfirmRotationWrite");
+        dialog.ShowDialog();
+        if (dialog.Choice != MessageBoxResult.Yes) return;
+
+        pendingPosition = Position;
+        resumePlaying = playing;
+        SetPlaying(false);
+        saving = true;
+        ready = false;
+        HidePreview();
+        ClosePlayback();
+        UpdateEditorAvailability();
+        UpdateEditor();
+        try
+        {
+            rotationFileVersion = await MediaFiles.WriteRotation(path, rotationFileVersion, rotation, lifetime.Token);
+            if (info is not null) info = info with { Version = rotationFileVersion };
+            rotation = 0;
+            previews.Clear();
+            PreviewImage.LayoutTransform = Transform.Identity;
+            UpdateRotationButtons();
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show(this, UiText.Get("Не удалось сохранить поворот. ", "Could not save rotation. ") + error.Message,
+                UiText.Get("Кадр", "Kadr"), MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            saving = false;
+            UpdateEditor();
+            if (!lifetime.IsCancellationRequested) StartPlayback(path);
+        }
+    }
+
     private void OnTimer()
     {
         if (playing && playback?.EndReached == true) MediaEnded();
@@ -583,13 +647,24 @@ public partial class MainWindow : Window
             return;
         }
 
-        var ratio = (double)videoWidth / videoHeight;
+        // The software render target is unrotated when libmpv leaves rotation in its output parameters.
+        var fileRotation = playback?.VideoRotation ?? 0;
+        var angle = (rotation + (fileRotation % 90 == 0 ? fileRotation : 0) + 360) % 360;
+        if (angle != displayRotation)
+        {
+            displayRotation = angle;
+            Video.LayoutTransform = angle == 0 ? Transform.Identity : new RotateTransform(angle);
+        }
+        var sideways = angle is 90 or 270;
+        var ratio = sideways ? (double)videoHeight / videoWidth : (double)videoWidth / videoHeight;
         var frameWidth = Math.Min(stageWidth, stageHeight * ratio);
         var frameHeight = Math.Min(stageHeight, stageWidth / ratio);
         FrameSurface.Width = frameWidth;
         FrameSurface.Height = frameHeight;
         var dpi = VisualTreeHelper.GetDpi(Stage);
-        playback?.SetViewport(videoWidth, videoHeight, frameWidth * dpi.DpiScaleX, frameHeight * dpi.DpiScaleY);
+        playback?.SetViewport(videoWidth, videoHeight,
+            (sideways ? frameHeight : frameWidth) * dpi.DpiScaleX,
+            (sideways ? frameWidth : frameHeight) * dpi.DpiScaleY);
         QueueVideoUpdate();
         if (!settings.ShowAmbientGlow)
         {
@@ -861,7 +936,8 @@ public partial class MainWindow : Window
 
     private void UpdateEditorAvailability()
     {
-        EditButton.IsEnabled = ready && info is not null && MediaFiles.CanWriteChapters(path);
+        UpdateRotationButtons();
+        EditButton.IsEnabled = ready && !saving && info is not null && MediaFiles.CanWriteChapters(path);
         EditButton.ToolTip = MediaFiles.CanWriteChapters(path) ? UiText.Get("Редактировать таймкоды", "Edit chapters")
             : UiText.Get("Запись таймкодов доступна для MP4, M4V, MOV, MKV, WebM, WMV и ASF", "Saving chapters is available for MP4, M4V, MOV, MKV, WebM, WMV, and ASF");
         ToolTipService.SetShowOnDisabled(EditButton, true);
@@ -1150,11 +1226,13 @@ public partial class MainWindow : Window
         UpdateAmbient();
         HidePreview();
         ClosePlayback();
+        UpdateRotationButtons();
         UpdateEditor();
         SetStatus(UiText.Get("Сохраняем таймкоды в файл…", "Saving chapters to the file…"));
         try
         {
             info = await MediaFiles.Write(path, info, chapters, duration, lifetime.Token);
+            rotationFileVersion = info.Version;
             dirty = false;
             deleted = null;
             SetStatus(UiText.Get("Таймкоды сохранены в файл", "Chapters saved to the file"));

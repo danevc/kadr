@@ -6,6 +6,69 @@ namespace Kadr;
 
 internal static class Mp4ChapterTracks
 {
+    public static void RotateVideo(string path, int degrees)
+    {
+        using var file = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var reader = new BinaryReader(file);
+        var matrices = new List<long>();
+        foreach (var movie in Children(reader, file.Length).Where(box => box.Type == "moov"))
+        foreach (var track in Children(reader, movie.End).Where(box => box.Type == "trak"))
+        {
+            var video = false;
+            long matrix = -1;
+            foreach (var child in Children(reader, track.End))
+            {
+                if (child.Type == "tkhd" && child.End - child.Payload >= 84)
+                {
+                    var version = reader.ReadByte();
+                    var offset = version == 0 ? 40 : 52;
+                    if (version <= 1 && child.End - child.Payload >= offset + 44)
+                        matrix = child.Payload + offset;
+                }
+                if (child.Type != "mdia") continue;
+                foreach (var handler in Children(reader, child.End).Where(box => box.Type == "hdlr"))
+                {
+                    if (handler.End - handler.Payload < 12) continue;
+                    file.Position = handler.Payload + 8;
+                    video |= reader.ReadBytes(4).AsSpan().SequenceEqual("vide"u8);
+                }
+            }
+            if (video) matrices.Add(matrix);
+        }
+
+        if (matrices.Count != 1 || matrices[0] < 0)
+            throw new IOException(UiText.Get("Для записи поворота нужна одна видеодорожка с поддерживаемым заголовком.",
+                "Saving rotation requires one video track with a supported header."));
+
+        file.Position = matrices[0];
+        var matrixBytes = reader.ReadBytes(36);
+        Span<int> matrixValues = stackalloc int[9];
+        for (var index = 0; index < matrixValues.Length; index++)
+            matrixValues[index] = BinaryPrimitives.ReadInt32BigEndian(matrixBytes.AsSpan(index * 4));
+
+        if (matrixValues[2] != 0 || matrixValues[5] != 0 || matrixValues[8] != 1 << 30)
+            throw new IOException(UiText.Get("В файле уже есть неподдерживаемое преобразование видео.",
+                "The file already contains an unsupported video transformation."));
+
+        // The track matrix uses row vectors. Compose a clockwise turn in display coordinates.
+        for (var index = 0; index < matrixValues.Length; index += 3)
+        {
+            var x = matrixValues[index];
+            var y = matrixValues[index + 1];
+            (x, y) = degrees switch
+            {
+                90 => (checked(-y), x),
+                180 => (checked(-x), checked(-y)),
+                270 => (y, checked(-x)),
+                _ => throw new ArgumentOutOfRangeException(nameof(degrees))
+            };
+            BinaryPrimitives.WriteInt32BigEndian(matrixBytes.AsSpan(index * 4), x);
+            BinaryPrimitives.WriteInt32BigEndian(matrixBytes.AsSpan((index + 1) * 4), y);
+        }
+        file.Position = matrices[0];
+        file.Write(matrixBytes);
+    }
+
     public static void WriteWithoutRemux(string source, string destination, IReadOnlyList<Chapter> chapters)
     {
         using var input = File.OpenRead(source);

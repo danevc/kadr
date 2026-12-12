@@ -1,5 +1,12 @@
 # Что нового
 
+## [0.4.0](https://github.com/danevc/kadr/releases/tag/v0.4.0)
+
+- Поворот видео на 90° вправо во время просмотра, в том числе на паузе.
+- Сохранение поворота в исходный MP4, M4V или MOV с одной видеодорожкой. Видео, звук и таймкоды остаются в файле без перекодирования.
+- Компактное меню скорости и кнопки скорости и полноэкранного режима без рамок.
+- Исправлен отступ между заголовком и кнопками в окнах подтверждения.
+
 ## [0.3.0](https://github.com/danevc/kadr/releases/tag/v0.3.0)
 
 - Запись глав в MOV, MKV, WebM, M4V, WMV и ASF в дополнение к MP4, без перекодирования видео и звука.
@@ -41,6 +48,13 @@
 - Тёмный интерфейс с анимациями, подсветкой вокруг видео и системными медиаклавишами.
 
 ## English
+
+### [0.4.0](https://github.com/danevc/kadr/releases/tag/v0.4.0)
+
+- Rotate video 90° clockwise during playback or while paused.
+- Save rotation directly to MP4, M4V, or MOV files with one video track. Video, audio, and chapters are preserved without re-encoding.
+- Narrower speed menu and borderless speed and fullscreen controls.
+- Fixed spacing between the heading and buttons in confirmation dialogs.
 
 ### [0.3.0](https://github.com/danevc/kadr/releases/tag/v0.3.0)
 

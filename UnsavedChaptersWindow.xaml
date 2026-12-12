@@ -13,8 +13,8 @@
                    FontWeight="SemiBold" FontSize="20" TextWrapping="Wrap"/>
       </Border>
       <TextBlock x:Name="Question" Text="{DynamicResource SaveChapterChanges}" Foreground="{StaticResource Muted}"
-                 TextWrapping="Wrap" Margin="9,13,9,16"/>
-      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                 TextWrapping="Wrap" Margin="9,13,9,0"/>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
         <Button Content="{DynamicResource Cancel}" IsCancel="True" Margin="0,0,8,0"/>
         <Button x:Name="DiscardButton" Content="{DynamicResource Discard}" Click="Discard" Margin="0,0,8,0"
                 Background="#42283A" Foreground="#F6DCE5"/>
