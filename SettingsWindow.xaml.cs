@@ -10,6 +10,7 @@ public partial class SettingsWindow : Window
     internal SettingsWindow(Window owner, PlayerSettings settings)
     {
         InitializeComponent();
+        UiText.Attach(Resources);
         Owner = owner;
         Settings = settings;
         RememberPosition.IsChecked = settings.RememberPosition;

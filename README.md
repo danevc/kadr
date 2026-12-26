@@ -41,6 +41,31 @@ dotnet run
 dotnet publish -c Release -r win-x64 --self-contained true -o bin/Publish
 ```
 
+### Встраивание в десктопное приложение
+
+Кадр использует тот же элемент `Kadr.KadrPlayer`, который можно разместить внутри другого WPF-окна на Windows. В компонент входят воспроизведение, шкала, панель таймкодов, редактор, импорт, копирование и сохранение в видеофайл. Оконная оболочка управляет заголовком, размером окна и полноэкранным режимом.
+
+Добавьте ссылку на [Kadr.Player.csproj](Kadr.Player/Kadr.Player.csproj) в WPF-проект для `net10.0-windows10.0.19041.0` или более новой версии Windows TFM. Выполните скрипт загрузки libmpv выше, чтобы нативная библиотека попала в сборку хоста. Для таймкодов и миниатюр FFmpeg и FFprobe по-прежнему должны быть в `PATH`.
+
+```csharp
+using Kadr;
+
+var player = new KadrPlayer();
+container.Children.Add(player); // Например, Grid внутри окна оболочки.
+await player.OpenAsync(localVideoPath);
+```
+
+Вызывайте методы элемента из WPF-потока. При запросе полноэкранного режима обработайте `FullscreenRequested` в оболочке и передайте фактическое состояние через `SetFullscreen`. Перед закрытием дождитесь `ConfirmCloseAsync()` и отмените закрытие при `false`. Когда элемент окончательно удалён, вызовите `Dispose()`.
+
+Для работы с таймкодами без интерфейса подключите [Kadr.Chapters.csproj](Kadr.Chapters/Kadr.Chapters.csproj). Библиотека принимает путь к локальному файлу. Используйте свежий снимок при записи, чтобы обнаружить внешние изменения файла.
+
+```csharp
+var document = await ChapterStore.ReadAsync(localVideoPath);
+var updated = await ChapterStore.WriteAsync(document, editedChapters, videoDuration);
+```
+
+Учётные данные Immich и скачивание видео остаются в оболочке. Для записи через Кадр передайте локальный файл с правом записи.
+
 ## English
 
 Kadr is a Windows video player with a timestamp editor. Use it for everyday playback or to mark sections in long recordings, lectures, and talks. Timestamps are embedded in the file and travel with the video.

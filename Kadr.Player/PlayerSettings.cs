@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Kadr;
 
-internal sealed record PlayerSettings(bool RememberPosition = true, int SeekSeconds = 5, bool StartMuted = false)
+public sealed record PlayerSettings(bool RememberPosition = true, int SeekSeconds = 5, bool StartMuted = false)
 {
     public string Language { get; init; } = "ru";
 

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>0.4.0</Version>
+    <LibMpvDirectory>$(MSBuildThisFileDirectory)../artifacts/libmpv/v0.42.0</LibMpvDirectory>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Kadr.Chapters/Kadr.Chapters.csproj"/>
+    <InternalsVisibleTo Include="Kadr"/>
+    <Resource Include="../Assets/Kadr.Glass.png" Link="Assets/Kadr.Glass.png"/>
+    <Content Include="../THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+  </ItemGroup>
+  <ItemGroup Condition="Exists('$(LibMpvDirectory)/libmpv-2.dll')">
+    <Content Include="$(LibMpvDirectory)/libmpv-2.dll;$(LibMpvDirectory)/LICENSE.LGPL"
+             Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"/>
+  </ItemGroup>
+  <Target Name="CheckLibMpv" BeforeTargets="PrepareForBuild"
+          Condition="!Exists('$(LibMpvDirectory)/libmpv-2.dll') Or !Exists('$(LibMpvDirectory)/LICENSE.LGPL')">
+    <Error Text="Run scripts/Get-LibMpv.ps1 before building the Kadr player."/>
+  </Target>
+</Project>

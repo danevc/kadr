@@ -3,11 +3,15 @@
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="{DynamicResource KadrSettings}" Width="462" SizeToContent="Height" ResizeMode="NoResize" WindowStyle="None" AllowsTransparency="True"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="Transparent"
-        Icon="Assets/Kadr.ico" Foreground="{StaticResource Ink}" FontFamily="{StaticResource BodyTypeface}">
+        Icon="Assets/Kadr.ico" Foreground="{DynamicResource Ink}" FontFamily="{DynamicResource BodyTypeface}">
   <shell:WindowChrome.WindowChrome>
     <shell:WindowChrome CaptionHeight="63" ResizeBorderThickness="0" GlassFrameThickness="0" CornerRadius="0"/>
   </shell:WindowChrome.WindowChrome>
   <Window.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="/Kadr.Player;component/PlayerTheme.xaml"/>
+      </ResourceDictionary.MergedDictionaries>
     <Style x:Key="SettingCheckBox" TargetType="CheckBox">
       <Setter Property="Foreground" Value="{StaticResource Ink}"/>
       <Setter Property="Cursor" Value="Hand"/>
@@ -67,6 +71,7 @@
         </Setter.Value>
       </Setter>
     </Style>
+      </ResourceDictionary>
   </Window.Resources>
   <Border Background="#14121C" CornerRadius="15" BorderBrush="#46385B" BorderThickness="1">
   <StackPanel Margin="17">

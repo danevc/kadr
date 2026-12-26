@@ -15,6 +15,12 @@
   <sys:String x:Key="Volume">Volume</sys:String>
   <sys:String x:Key="VolumeKeys">Volume (↑ / ↓)</sys:String>
   <sys:String x:Key="PlaybackSpeed">Playback speed</sys:String>
+  <sys:String x:Key="TrimVideo">Trim video</sys:String>
+  <sys:String x:Key="TrimStart">Start of clip</sys:String>
+  <sys:String x:Key="TrimEnd">End of clip</sys:String>
+  <sys:String x:Key="TrimLength">Clip duration</sys:String>
+  <sys:String x:Key="ConfirmTrim">Replace the original video?</sys:String>
+  <sys:String x:Key="ReplaceVideo">Yes, save</sys:String>
   <sys:String x:Key="RotateVideo">Rotate video 90° clockwise</sys:String>
   <sys:String x:Key="SaveRotation">Save rotation to the original file</sys:String>
   <sys:String x:Key="ConfirmRotationWrite">Save rotation to the original file?</sys:String>

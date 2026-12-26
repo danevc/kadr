@@ -81,6 +81,7 @@ internal sealed unsafe class MpvPlayback : IDisposable
     public void SetVolume(double volume) => SetProperty("volume", Invariant(volume * 100));
     public void Mute(bool muted) => SetProperty("mute", muted ? "yes" : "no");
     public void SetSpeed(double speed) => SetProperty("speed", Invariant(speed));
+    public void SetEnd(TimeSpan? end) => SetProperty("end", end is { } time ? Invariant(time.TotalSeconds) : "none");
     public void Seek(TimeSpan position) => Command(true, "seek", Invariant(position.TotalSeconds), "absolute+exact");
     public void Step(int direction) => Command(true, "frame-step", direction < 0 ? "-1" : "1", direction < 0 ? "seek" : "mute");
 

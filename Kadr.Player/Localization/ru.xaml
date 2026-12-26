@@ -15,6 +15,12 @@
   <sys:String x:Key="Volume">Громкость</sys:String>
   <sys:String x:Key="VolumeKeys">Громкость (↑ / ↓)</sys:String>
   <sys:String x:Key="PlaybackSpeed">Скорость воспроизведения</sys:String>
+  <sys:String x:Key="TrimVideo">Обрезать видео</sys:String>
+  <sys:String x:Key="TrimStart">Начало фрагмента</sys:String>
+  <sys:String x:Key="TrimEnd">Конец фрагмента</sys:String>
+  <sys:String x:Key="TrimLength">Длительность фрагмента</sys:String>
+  <sys:String x:Key="ConfirmTrim">Заменить исходное видео?</sys:String>
+  <sys:String x:Key="ReplaceVideo">Да, сохранить</sys:String>
   <sys:String x:Key="RotateVideo">Повернуть видео на 90° вправо</sys:String>
   <sys:String x:Key="SaveRotation">Сохранить поворот в исходный файл</sys:String>
   <sys:String x:Key="ConfirmRotationWrite">Сохранить поворот в исходный файл?</sys:String>
