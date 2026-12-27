@@ -1,5 +1,9 @@
 # Что нового
 
+## [0.4.1](https://github.com/danevc/kadr/releases/tag/v0.4.1)
+
+- Исправлена обрезка MP4 и MOV до конца файла. При расхождении длительности Кадр проверяет временные метки и размеры видеопакетов, а также конец звуковых дорожек.
+
 ## [0.4.0](https://github.com/danevc/kadr/releases/tag/v0.4.0)
 
 - Поворот видео на 90° вправо во время просмотра, в том числе на паузе.
@@ -49,7 +53,11 @@
 
 ## English
 
-### [0.4.0](https://github.com/danevc/kadr/releases/tag/v0.4.0)
+### [0.4.1](https://github.com/danevc/kadr/releases/tag/v0.4.1)
+
+- Fixed trimming MP4 and MOV to the end of the file. When durations differ, Kadr checks video packet timestamps and sizes and the end of each audio track.
+
+## [0.4.0](https://github.com/danevc/kadr/releases/tag/v0.4.0)
 
 - Rotate video 90° clockwise during playback or while paused.
 - Save rotation directly to MP4, M4V, or MOV files with one video track. Video, audio, and chapters are preserved without re-encoding.

@@ -136,10 +136,17 @@ internal static partial class MediaFiles
                 updated = updated with { Timing = updated.Timing with { Duration = presentation } };
             if (VerificationError(updated, original, chapters) is { } error) throw new IOException(error);
             var tolerance = edits ? TimeSpan.FromMilliseconds(5) : TimeSpan.FromMilliseconds(120);
-            if (updated.Timing.VideoCount != 1 || updated.Timing.Rotation != original.Timing.Rotation ||
-                updated.Timing.Duration <= TimeSpan.Zero || (updated.Timing.Duration - length).Duration() > tolerance)
-                throw new IOException(MediaText.Get("Не удалось точно сохранить выбранные границы без перекодирования.",
-                    "The selection could not be saved accurately without re-encoding."));
+            if (updated.Timing.VideoCount != 1 || updated.Timing.Rotation != original.Timing.Rotation)
+                throw new IOException(MediaText.Get("После обрезки изменилось число видеодорожек или поворот видео.",
+                    "Trimming changed the video track count or rotation."));
+            var actual = updated.Timing.Duration;
+            var matches = actual > TimeSpan.Zero && (actual - length).Duration() <= tolerance;
+            if (!matches && edits && end == duration && actual > TimeSpan.Zero && actual < length)
+                matches = await MatchesMediaTail(source, start, temporary, updated.Timing, token);
+            if (!matches)
+                throw new IOException(MediaText.Get(
+                    $"Не удалось подтвердить границы фрагмента. Выбрано {length.TotalSeconds:F3} с, записано {actual.TotalSeconds:F3} с. Исходный файл сохранён.",
+                    $"Could not verify clip boundaries. Selected {length.TotalSeconds:F3} s, wrote {actual.TotalSeconds:F3} s. The original is unchanged."));
             // Read a frame before committing. A container can be readable even if its first GOP is broken.
             using var check = await Run("ffmpeg", token, "-v", "error", "-xerror", "-nostdin", "-abort_on",
                 "empty_output", "-i", temporary, "-map", "0:V:0", "-frames:v", "1", "-f", "null", "-");
@@ -153,6 +160,57 @@ internal static partial class MediaFiles
                 try { File.Delete(file); }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
+    }
+
+    // An existing edit list can outlast the last sample. Only for an untouched
+    // right edge, prove that remuxing removed empty time and no selected media.
+    internal static async Task<bool> MatchesMediaTail(ChapterDocument source, TimeSpan start,
+        string temporary, VideoTiming output, CancellationToken token)
+    {
+        var expected = await ReadMediaTail(source.Path, source.Info.Timing.Start + start, token);
+        var saved = await ReadMediaTail(temporary, output.Start, token);
+        var tolerance = TimeSpan.FromMilliseconds(1);
+        if (expected.Video.Count == 0 || expected.Video.Count != saved.Video.Count ||
+            expected.Ends.Count != saved.Ends.Count) return false;
+        for (int i = 0; i < expected.Video.Count; i++)
+        {
+            var frame = expected.Video[i];
+            var copy = saved.Video[i];
+            if (frame.Size != copy.Size || (frame.Time - copy.Time).Duration() > tolerance) return false;
+        }
+        // Audio can be repacketized (e.g. PCM in MOV). Compare each track's
+        // actual end, including the duration of its last packet.
+        return expected.Ends.Values.Zip(saved.Ends.Values).All(pair =>
+            (pair.First - pair.Second).Duration() <= tolerance && pair.First <= output.Duration + tolerance);
+    }
+
+    private static async Task<(List<(TimeSpan Time, int Size)> Video, SortedDictionary<int, TimeSpan> Ends)>
+        ReadMediaTail(string path, TimeSpan origin, CancellationToken token)
+    {
+        using var packets = await Run("ffprobe", token, "-v", "error", "-show_entries",
+            "packet=codec_type,stream_index,pts_time,duration_time,size,flags", "-of", "csv=p=0", path)
+            .ConfigureAwait(false);
+        using var reader = new StreamReader(packets);
+        var video = new List<(TimeSpan, int)>();
+        var ends = new SortedDictionary<int, TimeSpan>();
+        while (reader.ReadLine() is { } line)
+        {
+            token.ThrowIfCancellationRequested();
+            var fields = line.Split(',');
+            if (fields[0] is not ("video" or "audio")) continue;
+            if (fields.Length < 6) return ([], new());
+            if (fields[5].Contains('D')) continue;
+            if (!int.TryParse(fields[1], out var track) ||
+                !double.TryParse(fields[2], NumberStyles.Float, Invariant, out var pts) ||
+                !double.TryParse(fields[3], NumberStyles.Float, Invariant, out var duration) ||
+                !int.TryParse(fields[4], out var size)) return ([], new());
+            var time = TimeSpan.FromSeconds(pts) - origin;
+            if (time < TimeSpan.Zero) continue;
+            if (fields[0] == "video") video.Add((time, size));
+            var end = time + TimeSpan.FromSeconds(duration);
+            if (end > ends.GetValueOrDefault(track)) ends[track] = end;
+        }
+        return (video, ends);
     }
 
     private static string Seconds(TimeSpan value) => value.TotalSeconds.ToString("F6", Invariant);

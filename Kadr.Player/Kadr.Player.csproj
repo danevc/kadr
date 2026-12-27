@@ -5,7 +5,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
     <LibMpvDirectory>$(MSBuildThisFileDirectory)../artifacts/libmpv/v0.42.0</LibMpvDirectory>
   </PropertyGroup>
   <ItemGroup>
